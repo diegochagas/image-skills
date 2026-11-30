@@ -6,8 +6,11 @@ Usage: python clean_blocks.py <detect_json> [<detect_json> ...] [--pad 6]
 
 For every <stem>_detect.json (from detect_blocks.py) writes, next to it:
   <stem>_cleaned.png   page with the strokes inside every text block erased
-  <stem>_clean_overlay.jpg   red = solid fill, orange = over art (left untouched)
+  <stem>_clean_overlay.jpg   red = solid fill, green = over art, inpainted,
+                             orange = over art, left untouched (OVER_ART=leave)
   <stem>_art_text_mask.png   255 = the strokes over art that were left untouched
+                             (all of them with OVER_ART=leave, else only what
+                             the inpainting did not reach)
   <stem>_fill_text_mask.png  255 = the strokes erased with a solid fill
 
 Per block the comic-text-detector is run on a crop of that block (letterboxed
@@ -15,8 +18,13 @@ to 1024 px), so its stroke segmentation sees the text at block scale — big
 display titles that the page-scale pass blurs away are segmented cleanly.
 Each stroke component is then erased exactly like detect_text.py does: a
 solid fill with the sampled surrounding color when the ring around it is
-uniform, left untouched otherwise (no AI inpainting: Diego erases text over
-art by hand). Pixels outside the blocks are never touched.
+uniform, inpainted otherwise: the local Qwen-Image-Edit when ComfyUI answers,
+else LaMa (see detect_text.inpaint_art, inpaint_qwen.py). That takes about
+100 s per crop, so --budget lets the inpainting stop early: what is left is
+saved as <stem>_pending_mask.png and finished by a rerun.
+With OVER_ART=leave in the environment the strokes over art are left
+untouched (Diego erases them by hand).
+Pixels outside the blocks are never touched.
 """
 import argparse
 import json
@@ -94,12 +102,36 @@ def colour_cluster_text(reg, border_med, k=4):
     return out if out.any() else None
 
 
-def clean_page(sess, det_path, pad):
+def resume_inpainting(cleaned_path, pending_path, stem, deadline):
+    """Finish the over-art regions a time-boxed run left in pending_path."""
+    cleaned = cv2.imread(cleaned_path)
+    pend = cv2.imread(pending_path, cv2.IMREAD_GRAYSCALE)
+    left, _ = dt.inpaint_art(cleaned, pend, deadline)
+    cv2.imwrite(cleaned_path, cleaned)
+    save_pending(pending_path, left)
+    if left.any():
+        print(f"{stem}: PARTIAL (resumed), {int((left > 0).sum())} mask px still pending -> rerun")
+    else:
+        print(f"{stem}: resumed inpainting finished -> {cleaned_path}")
+
+
+def save_pending(pending_path, left):
+    """Write the mask still to inpaint, or remove the file when none is left."""
+    if left.any():
+        cv2.imwrite(pending_path, left)
+    elif os.path.exists(pending_path):
+        os.remove(pending_path)
+
+
+def clean_page(sess, det_path, pad, erase_art=True, deadline=None):
     d = json.load(open(det_path))
     src = d.get("source_for_psd") or d["source"]
     out_dir = os.path.dirname(det_path)
     stem = os.path.basename(det_path)[:-len("_detect.json")]
     cleaned_path = os.path.join(out_dir, f"{stem}_cleaned.png")
+    pending_path = os.path.join(out_dir, f"{stem}_pending_mask.png")
+    if erase_art and os.path.exists(pending_path):
+        return resume_inpainting(cleaned_path, pending_path, stem, deadline)
     img = cv2.imread(src)
     if img is None:
         raise RuntimeError(f"cannot read {src}")
@@ -258,35 +290,55 @@ def clean_page(sess, det_path, pad):
             art_tint[y0:y1, x0:x1][sel] = 255     # over art: left for the human
             nleft += 1
     del labels
-    # Strokes over busy surroundings (art, screentone, gradients) are NOT erased:
-    # the AI inpainting left visible patches, the human erases them by hand.
+    # Strokes over busy surroundings (art, screentone, gradients) are inpainted
+    # (Qwen, else LaMa); with --budget that may stop early and `pending` holds
+    # what a rerun finishes. OVER_ART=leave keeps them for the human (4c1f4e3).
+    inpaint_tint = np.zeros((H, W), np.uint8)
+    pending = np.zeros((H, W), np.uint8)
+    method = None
+    if erase_art and art_tint.any():
+        pending, method = dt.inpaint_art(cleaned, art_tint, deadline)
+        inpaint_tint, art_tint = art_tint, pending
+        save_pending(pending_path, pending)
     cv2.imwrite(cleaned_path, cleaned)
     # the strokes left over art, for add_green_layer.py (the "green screen" layer)
     cv2.imwrite(os.path.join(out_dir, f"{stem}_art_text_mask.png"), art_tint)
     cv2.imwrite(os.path.join(out_dir, f"{stem}_fill_text_mask.png"), fill_tint)
     overlay = img.copy()
-    for m, tint in ((fill_tint, (0, 0, 255)), (art_tint, (255, 160, 0))):
+    for m, tint in ((fill_tint, (0, 0, 255)), (inpaint_tint, (0, 200, 0)), (art_tint, (255, 160, 0))):
         if m.any():
             overlay[m > 0] = 0.25 * overlay[m > 0] + 0.75 * np.array(tint)
     cv2.imwrite(os.path.join(out_dir, f"{stem}_clean_overlay.jpg"), overlay,
                 [cv2.IMWRITE_JPEG_QUALITY, 85])
     d["cleaned"] = cleaned_path
+    if method:
+        d["inpaint_method"] = method
     with open(det_path, "w") as f:
         json.dump(d, f, indent=1)
-    print(f"{stem}: {len(blocks)} blocks, {nfill} solid fills, {nleft} components over art left as is -> {cleaned_path}")
+    over_art = f"inpainted by {method}" if method else "left as is"
+    print(f"{stem}: {len(blocks)} blocks, {nfill} solid fills, {nleft} components over art {over_art} -> {cleaned_path}"
+          + (f"  PARTIAL: {int((pending > 0).sum())} mask px pending -> rerun" if pending.any() else ""))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("detect_json", nargs="+")
     ap.add_argument("--pad", type=int, default=6, help="px around each block still erased")
+    ap.add_argument("--budget", type=float, default=None,
+                    help="seconds (not with OVER_ART=leave): stop the AI inpainting once this much wall time "
+                         "has passed; the rest is saved as <stem>_pending_mask.png and finished by a rerun")
     a = ap.parse_args()
+    erase_art = dt.erase_over_art()
+    deadline = time.time() + a.budget if a.budget and erase_art else None
     so = ort.SessionOptions()
     so.add_session_config_entry("session.set_denormal_as_zero", "1")
     sess = ort.InferenceSession(dt.MODEL, so, providers=["CPUExecutionProvider"])
     for p in a.detect_json:
+        if deadline and time.time() > deadline:
+            print(f"BUDGET: not started {p}")
+            continue
         try:
-            clean_page(sess, p, a.pad)
+            clean_page(sess, p, a.pad, erase_art, deadline)
         except Exception as e:
             print(f"SKIP {p}: {e}")
 

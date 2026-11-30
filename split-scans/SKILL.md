@@ -9,7 +9,7 @@ One script does the whole job, for a file or a folder, images (jpg, png,
 tif, webp) or layered PSDs:
 
 ```bash
-<repo>/venv/bin/python split-scans/scripts/split_scans.py <file-or-folder> [--output DIR] [--rtl] [--spread yes|no|auto] [--spreads STEM ...] [--pages auto|1|2] [--gutter none|flatten] [--cut-margin 0.15] [--align perspective|none] [--rotate 0|90|-90|180] [--only STEM ...] [--recursive] [--also-images] [--dry-run] [--force]
+<repo>/venv/bin/python split-scans/scripts/split_scans.py <file-or-folder> [--output DIR] [--rtl] [--spread yes|no|auto] [--spreads STEM ...] [--pages auto|1|2] [--gutter none|flatten] [--cut-margin 0.15] [--seam none|ai] [--align perspective|none] [--rotate 0|90|-90|180] [--only STEM ...] [--recursive] [--also-images] [--dry-run] [--force]
 ```
 
 `<repo>` is the image-skills checkout; the script needs the shared `venv`
@@ -24,7 +24,7 @@ cut margin and gutter handling are described below.
 | Input stem | Pages found | Output |
 | --- | --- | --- |
 | `082-083` (two consecutive numbers), `030-31` | two pages | `082.psd` + `083.psd` (second number zero-padded to the first's width) |
-| `082-083` and the drawing runs across the spine (a spread) | two pages, kept together | `082-083.psd`: both halves flattened and put side by side (no alignment, no fold removal: by hand) |
+| `082-083` and the drawing runs across the spine (a spread) | two pages, kept together | `082-083.psd`: both halves flattened, aligned and joined with the fold redrawn by the local Qwen model (`--seam none`: side by side as scanned) |
 | `000`, `264`, `000_spine`, `cover` | one page | `<stem>.psd`; a blank facing page in the scan is dropped (only the page with ink is kept) |
 
 **Which number is which page**: by default the first number is the LEFT
@@ -86,7 +86,17 @@ decision, text layers per page). Existing outputs are skipped unless
    margin). A spread is not cut and gets no margin. The spine shadow and the
    fold are NOT erased (the LaMa core fill and the Qwen fold repair were
    removed on 2026-11-17); `--gutter flatten` only divides the shadow band
-   by its illumination.
+   by its illumination. `--seam ai` (the default again since 2026-11-29;
+   `--seam none` puts the halves side by side as scanned) joins every scan
+   kept as one file - with `--spread yes` that is every two-page scan, not
+   only real spreads - with no visible fold: the halves are aligned from the straight
+   lines that cross the fold (rotation, shift, missing width;
+   `spread_align.py`), the shaded band gets its page's tones back and the
+   fold is redrawn by the local Qwen-Image-Edit model, tile by tile
+   (`spread_seam.py`; LaMa when ComfyUI does not answer). The Original
+   layer is aligned the same way but keeps its fold; text boxes follow the
+   right page. Minutes per spread, and the model invents the drawing at the
+   fold: look at every result.
 5. **Spread test** (two-page scans): what each page looks like next to the
    spine - its white margin, whether art reaches it, whether a panel border
    runs along it, how the two sides' ink profiles correlate. On its own the
@@ -152,5 +162,7 @@ page.
 | --- | --- |
 | `scripts/split_scans.py` | the CLI: inputs, analysis plan, warps, gutter fix, PSD/image outputs, review sheets, report |
 | `scripts/page_geometry.py` | background and paper mask, gutter valley, envelope edge fits, homography, shading map, inner-edge / spread features |
+| `scripts/spread_seam.py` | `--seam ai`: joins the two halves of a spread and has the local Qwen model redraw the fold (also a CLI on two page images) |
+| `scripts/spread_align.py` | rotation, shift and missing width between the halves, from the straight lines that cross the fold; `fold_column` |
 | `scripts/psd_io.mjs` | `dump` a PSD's layers (rasters as PNG + text objects as JSON) and `build` a PSD from such a spec (ag-psd) |
 | `package.json`, `setup.sh` | ag-psd + canvas for the PSD side |
