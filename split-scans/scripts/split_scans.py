@@ -8,7 +8,7 @@ to the page their centre lands on, keeping their fonts and boxes).
 Usage:
   split_scans.py <file-or-folder> [--output DIR] [--rtl] [--spread auto|yes|no] [--spreads STEM ...]
                  [--pages auto|1|2] [--align perspective|rotate|none]
-                 [--gutter none|flatten] [--cut-margin 0.15] [--only STEM ...]
+                 [--gutter none|flatten] [--cut-margin 0.15] [--seam none|ai] [--only STEM ...]
                  [--recursive] [--dry-run] [--review-only] [--force]
 
 Naming: a stem with two consecutive numbers (082-083, 030-31) is a scan of
@@ -21,6 +21,14 @@ scan whose artwork continues across the spine (a spread) is kept as ONE
 file (082-083), and since 2026-11-17 EVERY two-page scan stays one file
 (--spread yes is the default; cut and fold are handled by hand). --spread no
 cuts it into two pages, --spread auto guesses.
+
+Seam: --seam ai (the default again since 2026-11-29) joins every scan kept
+as one file with no visible fold (with --spread yes that is every two-page
+scan, minutes each; --seam none puts the halves side by side as scanned): the
+halves are aligned, the strip the binding swallowed is given back and the
+fold is taken away by the local Qwen-Image-Edit model (spread_seam.py; LaMa
+when ComfyUI does not answer). The Original layer is aligned the same way
+but keeps its fold. Text boxes of a PSD follow the right page.
 
 Cut margin: when a scan is cut into two pages each page keeps --cut-margin
 (default 0.15 of the page width, about 2.5 cm) of the neighbouring page past
@@ -68,6 +76,7 @@ PSD_EXT = {".psd", ".psb"}
 NODE = "node"
 PSD_IO = os.path.join(HERE, "psd_io.mjs")
 
+SEAM_MAX_DY = 30     # px the halves of one scan may be out of line vertically
 
 
 def parse_stem(stem):
@@ -286,6 +295,23 @@ def join_spread(left, right):
     return np.concatenate([pad(left), pad(right)], axis=1)
 
 
+def seam_join(left, right, plan, redraw):
+    """The two halves of a spread as one picture (spread_seam.py, --seam ai):
+    aligned, with the strip the binding swallowed given back; on fixed layers
+    (redraw) the fold is taken away by the local Qwen model. The alignment
+    is found once, on the first layer, so every layer stays registered."""
+    import spread_seam
+    if "seam" not in plan:
+        found = spread_seam.find_alignment(left, right, max_dy=SEAM_MAX_DY)
+        plan["seam"] = {"dy": found["dy"], "gap": found["gap"], "theta": found["theta"], "align": found["method"]}
+    dy, gap, theta = plan["seam"]["dy"], plan["seam"]["gap"], plan["seam"]["theta"]
+    if not redraw:
+        return spread_seam.join_pages(left, right, dy, gap, (0, 0), theta)[0]
+    pic, info = spread_seam.join_spread(left, right, dy, gap, theta=theta)
+    plan["seam"]["method"] = info["method"]
+    return pic
+
+
 def decide_spread(plan, warped_gray, opts, stem=""):
     """Fill plan['spread'] from the two warped grey pages (after flattening).
     A stem named in --spreads is always a spread (the agent's call: the
@@ -376,7 +402,11 @@ def process_rasters(layers, plan, opts, paper):
     if plan["spread"]:
         joined = []
         for li in range(len(layers)):
-            joined.append(join_spread(per_page[0][li], per_page[1][li]))
+            left, right = per_page[0][li], per_page[1][li]
+            if opts.seam == "ai":
+                joined.append(seam_join(left, right, plan, redraw=layers[li][2]))
+            else:
+                joined.append(join_spread(left, right))
         outs = [joined]
     else:
         outs = per_page
@@ -463,8 +493,10 @@ def process_psd(path, plan, out_paths, opts, paper, work, dump):
                 best, bestd, bestpt = i, d, (x, y)
         x, y = bestpt
         if plan["spread"]:
+            seam = plan.get("seam") or {"dy": 0, "gap": 0}     # rows/columns seam_join cut or added
             if best == 1:
-                x += pages[0]["w"]
+                x += pages[0]["w"] + seam["gap"]
+            y -= max(0, -seam["dy"]) if best == 1 else max(0, seam["dy"])
             best = 0
         dx, dy = x - cx, y - cy
         # a box that straddled the gutter lands partly off its page: slide it in
@@ -542,6 +574,9 @@ def main():
     ap.add_argument("--align", choices=["perspective", "none"], default="perspective")
     ap.add_argument("--gutter", choices=["flatten", "none"], default="none",
                     help="none (default) leaves the spine shadow as scanned for the human to erase; flatten divides the shadow band by its illumination")
+    ap.add_argument("--seam", choices=["none", "ai"], default="ai",
+                    help="spreads: ai (default) aligns the halves, gives the missing strip back and has the local Qwen "
+                         "model take the fold away (LaMa without ComfyUI); none puts the halves side by side as scanned")
     ap.add_argument("--cut-margin", type=float, default=0.15, metavar="FRACTION",
                     help="when a scan is cut into two pages, keep this fraction of the page width (0.15 = about 2.5 cm) "
                          "of the neighbouring page past the detected cut, so the cut can be adjusted by hand; 0 = cut exactly")
@@ -636,6 +671,10 @@ def main():
                         build_image_psd(pth, o[0], o[1], work, i)
                         write_side_images(opts, pth, o[0], o[1])
                 review_sheet(ana, plan, results, os.path.join(out, "review", stem + ".jpg"), desc[:120])
+                if plan.get("seam"):
+                    rec["seam"] = plan["seam"]      # theta, dy, gap, method of the spread join
+                    print(f"  spread joined ({plan['seam']['align']}): turn {plan['seam']['theta']} deg, dy {plan['seam']['dy']}, gap {plan['seam']['gap']}, "
+                          f"fold redrawn by {plan['seam'].get('method', 'none')}")
                 rec["seconds"] = round(time.time() - t0, 1)
                 report.write(json.dumps(rec, ensure_ascii=False, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)) + "\n"); report.flush()
         except Exception as e:

@@ -28,7 +28,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import cv2
 import numpy as np
@@ -44,8 +44,8 @@ BLOCK_MARGIN = 6      # px around a text block still counted as "inside"
 ART_SHARE = 0.5       # a block keeps its art strokes when they are at least this share of its erased text
 
 
-def run(cmd: List[str]) -> str:
-    res = subprocess.run(cmd, capture_output=True, text=True)
+def run(cmd: List[str], env: Optional[Dict[str, str]] = None) -> str:
+    res = subprocess.run(cmd, capture_output=True, text=True, env=env)
     if res.returncode:
         raise RuntimeError(f"{' '.join(cmd[:3])}...: {res.stderr.strip()[-400:]}")
     return res.stdout
@@ -72,7 +72,8 @@ def art_text_mask(page_png: str, work: str, stem: str) -> np.ndarray:
     """Strokes of text over art (255), from detect_blocks + clean_blocks on the page image."""
     run([PY, os.path.join(HERE, "detect_blocks.py"), work, page_png])
     det = os.path.join(work, "detect", f"{stem}_detect.json")
-    run([PY, os.path.join(HERE, "clean_blocks.py"), det])
+    # OVER_ART=leave: this layer marks the text over art, it must not be erased here
+    run([PY, os.path.join(HERE, "clean_blocks.py"), det], env={**os.environ, "OVER_ART": "leave"})
     mask = cv2.imread(os.path.join(work, "detect", f"{stem}_art_text_mask.png"), cv2.IMREAD_GRAYSCALE)
     if mask is None:
         raise RuntimeError(f"clean_blocks wrote no art mask for {stem}")

@@ -373,7 +373,7 @@ def clean_local(src: Path, dst: Path, detect_session) -> None:
     with tempfile.TemporaryDirectory(prefix="clean-texts-") as tmp:
         flat = Path(tmp) / f"{dst.stem}.png"          # transparency flattened on white, like the model backend
         Image.fromarray(orig).save(flat)
-        detect_text.detect_page(detect_session, str(flat), str(work))
+        detect_text.detect_page(detect_session, str(flat), str(work), erase_art=True)
     info = json.loads((work / f"{dst.stem}_detect.json").read_text())
     result = Image.open(work / f"{dst.stem}_cleaned.png").convert("RGB")
     if alpha is not None:
@@ -381,7 +381,7 @@ def clean_local(src: Path, dst: Path, detect_session) -> None:
     result.save(dst)
     comps = info["components"]
     note = (f"{sum(c['method'] == 'fill' for c in comps)} plain fill + "
-            f"{sum(c['method'] == 'inpaint' for c in comps)} {info['inpaint_method']} components; "
+            f"{sum(c['method'] == 'inpaint' for c in comps)} {info.get('inpaint_method', 'inpainted')} components; "
             f"what was touched: {work / (dst.stem + '_overlay.jpg')}")
     if not comps:
         note += " — WARNING: no text detected, the result is the original"

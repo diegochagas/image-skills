@@ -64,8 +64,16 @@ edit them.
   `clean_blocks.py` fill only text on a single colour and leave the rest
   (orange in the overlays) for Diego to erase by hand; the Qwen/LaMa
   inpainting and the Qwen fold repair of spreads were judged unusable.
-  `inpaint_lama.py`, `inpaint_qwen.py`, `qwen_fill.py` stay only for
+  `inpaint_lama.py`, `inpaint_qwen.py`, `qwen_fill.py` are also used by
   `clean-texts --backend local` and `generate-comic-page`.
+  Since 2026-11-29 both are back and the DEFAULT again (code of 747197f,
+  Diego's call): `detect_text.py` / `clean_blocks.py` /
+  `run_build_round.sh` erase text over art with the local Qwen model
+  (`OVER_ART=leave` switches it off; `add_green_layer.py` sets that itself),
+  `reclean_psd.py` adds a "Qwen clean" layer to finished PSDs, and
+  `split_scans.py` joins a spread with the fold redrawn by the model
+  (`spread_seam.py`, `spread_align.py`; `--seam none` switches it off).
+  The lines above describe the 2026-11-17 to 2026-11-29 behaviour.
   `add_clean_layer.py` (2026-11-20) adds a free "Clean" layer: the middle
   of spreads repaired locally (`gutter_local.py`: halves aligned, spine
   veil and dividing line removed), the page straightened, guides at the

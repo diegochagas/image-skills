@@ -26,8 +26,8 @@ XCFs, with native GIMP text layers, by headless GIMPhoto (flatpak GIMP 3).
   hatching, screentone) stay untouched. Each erased region is filled with
   the predominant color around it: an exact sampled solid color when the
   surroundings are one plain color (white/black bubbles, grey caption boxes,
-  colored banners, ...), (text over artwork is left as is: it is erased by hand, since 2026-11-17 there is no AI
-  inpainting). Restoration of anything worth keeping is manual, by copying from
+  colored banners, ...), (text over artwork is inpainted by a local Qwen-Image-Edit; `OVER_ART=leave` leaves it
+  to be erased by hand). Restoration of anything worth keeping is manual, by copying from
   the Original layer.
 - **One native text layer per text block** (top), always big enough to show
   its whole text (a box grows, keeping its centre, until the lines fit at
@@ -52,12 +52,16 @@ The same panel through the three layers, bottom to top:
 
 ### Text over art and double-page spreads
 
-Only text on a single colour is erased (white balloons, black boxes, flat
-banners). Text over art and the fold of a double-page spread are left for
-the human: the AI erasing (local Qwen-Image-Edit, LaMa) was removed on
-2026-11-17 because it did not work well. When a scan is cut into two pages
+Text on a single colour is erased with an exact fill (white balloons, black
+boxes, flat banners). Text over art and the fold of a double-page spread
+were left for the human between 2026-11-17 and 2026-11-29. When a scan is cut into two pages
 each page keeps about 2.5 cm of the neighbouring page past the cut so the
 cut can be adjusted by hand.
+
+Since 2026-11-29 the local Qwen-Image-Edit erase is the default again:
+text over art is inpainted by the pipeline, and `reclean_psd.py` adds a
+"Qwen clean" layer (text over art erased, spreads joined with no fold) to
+finished PSDs. `OVER_ART=leave` in the environment switches the erase off.
 
 ## Three modes
 

@@ -11,7 +11,10 @@ are left untouched. Each erased region is filled by surroundings:
   - one plain color (white bubble, black box, grey caption, red banner, ...)
                     -> filled with that exact sampled color ("fill")
   - busy (art, screentone, gradients)
-                    -> left untouched ("left"): the human erases those by hand
+                    -> inpainted ("inpaint") by the local Qwen-Image-Edit
+                       (inpaint_qwen.py; LaMa when ComfyUI does not answer),
+                       or with OVER_ART=leave in the environment left
+                       untouched ("left") for the human to erase by hand
 
 Nothing is left for manual review; restoration of anything worth keeping is
 done by hand from the "Original" layer of the PSD.
@@ -21,7 +24,8 @@ For each page writes into <out_dir>/detect/:
                        this becomes the PSD's "Cleaned" layer
   <stem>_mask.png      union stroke mask of everything that was touched
   <stem>_overlay.jpg   original tinted where strokes were detected
-                       (red = solid color fill, orange = over art, left,
+                       (red = solid color fill, orange = over art, left (OVER_ART=leave),
+                        green = over art, inpainted,
                         yellow = detected strokes outside any text block,
                         left untouched)
   <stem>_detect.json   text block boxes + erased component bboxes + method +
@@ -102,7 +106,38 @@ def text_blocks(blk, scale, w, h):
     return out
 
 
-def detect_page(sess, path, out_dir):
+def erase_over_art():
+    """True unless the environment says OVER_ART=leave. Erasing text over art
+    is the default again since 2026-11-29 (Diego); between 2026-11-17
+    (4c1f4e3) and then it was left for the human.
+
+    Example: OVER_ART=leave venv/bin/python detect_text.py <out_dir> page.png
+    """
+    return os.environ.get("OVER_ART", "").lower() != "leave"
+
+
+def inpaint_art(cleaned, art_mask, deadline=None):
+    """Erase the strokes of art_mask in `cleaned` (in place) with
+    inpaint_lama.inpaint: the local Qwen-Image-Edit when ComfyUI answers,
+    else LaMa, else cv2.inpaint. Solid fills are never touched.
+    Returns (mask of the strokes NOT erased because `deadline` passed, method).
+
+    Example: left, method = inpaint_art(cleaned, art_tint)
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import inpaint_lama  # late: it imports this module to re-read its results
+    left = np.zeros_like(art_mask)
+    inpaint_lama.inpaint(cleaned, art_mask, inplace=True, deadline=deadline, pending=left)
+    return left, inpaint_lama.method_name()
+
+
+def detect_page(sess, path, out_dir, erase_art=None):
+    """erase_art: True inpaints the text over art, False leaves it, None
+    follows OVER_ART (see erase_over_art)."""
+    if erase_art is None:
+        erase_art = erase_over_art()
     stem = os.path.splitext(os.path.basename(path))[0]
     img = cv2.imread(path)
     if img is None:
@@ -196,22 +231,27 @@ def detect_page(sess, path, out_dir):
             b, g, r = median.round().astype(int).clip(0, 255)
             comp_out["bg_color"] = f"#{r:02x}{g:02x}{b:02x}"
         else:
-            # busy surroundings (art, screentone, gradients): NOT erased. The
-            # AI inpainting (LaMa / Qwen) left visible patches, so the human
-            # erases these by hand from the Original layer.
-            comp_out["method"] = "left"
+            # busy surroundings (art, screentone, gradients): inpainted after
+            # the loop (Qwen, else LaMa). With OVER_ART=leave they are NOT
+            # erased and the human erases them by hand from the Original layer.
+            comp_out["method"] = "inpaint" if erase_art else "left"
             art_tint[y0:y1, x0:x1][sel] = 255
         comps.append(comp_out)
 
     del labels
+    inpaint_tint = np.zeros((h, w), np.uint8)
+    method = None
+    if erase_art and art_tint.any():
+        _, method = inpaint_art(cleaned, art_tint)
+        inpaint_tint, art_tint = art_tint, inpaint_tint
 
-    cv2.imwrite(os.path.join(out_dir, f"{stem}_mask.png"), fill_tint)
+    cv2.imwrite(os.path.join(out_dir, f"{stem}_mask.png"), fill_tint | inpaint_tint)
     cleaned_path = os.path.join(out_dir, f"{stem}_cleaned.png")
     cv2.imwrite(cleaned_path, cleaned)
 
     overlay = img.copy()
     for m, tint in ((fill_tint, (0, 0, 255)), (art_tint, (255, 160, 0)),
-                    (skip_tint, (0, 255, 255))):
+                    (inpaint_tint, (0, 200, 0)), (skip_tint, (0, 255, 255))):
         if m.any():
             overlay[m > 0] = 0.25 * overlay[m > 0] + 0.75 * np.array(tint)
     cv2.imwrite(os.path.join(out_dir, f"{stem}_overlay.jpg"), overlay,
@@ -221,11 +261,14 @@ def detect_page(sess, path, out_dir):
            "text_mask": os.path.join(out_dir, f"{stem}_mask.png"),
            "cleaned": cleaned_path, "text_blocks": blocks,
            "components": comps, "skipped_non_text": skipped}
+    if method:
+        out["inpaint_method"] = method
     with open(os.path.join(out_dir, f"{stem}_detect.json"), "w") as f:
         json.dump(out, f, indent=1)
     print(f"{stem}: {len(blocks)} text blocks, {len(comps)} text components "
           f"({sum(c['method'] == 'fill' for c in comps)} fill, "
-          f"{sum(c['method'] == 'left' for c in comps)} over art left as is), "
+          f"{sum(c['method'] == 'left' for c in comps)} over art left as is, "
+          f"{sum(c['method'] == 'inpaint' for c in comps)} over art inpainted{' by ' + method if method else ''}), "
           f"{skipped} non-text skipped")
 
 

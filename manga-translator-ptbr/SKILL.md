@@ -1,6 +1,6 @@
 ---
 name: manga-translator-ptbr
-description: Turn comic/manga/art-book page scans into layered, letter-ready Photoshop PSDs or GIMP XCFs (native GIMP text layers), optionally translated to Brazilian Portuguese. Every mode writes a file with an "Original" raster layer, a "Copy" layer with the detected text erased ONLY where the background is a single colour (exact solid fill; text over art is left for the human to erase by hand, no AI inpainting), and one editable Photoshop paragraph text box per text block. Modes - (C) placeholder: folder of raw pages -> PSDs whose boxes hold "Lorem ipsum" in CCWildWords for a human letterer, fully automatic, no review; (B) translate: raw images of any size (including 5000-10000 px scans with tiny print, covers, colophons, catalogue inserts) -> detect every text block, merge Japanese vertical columns into paragraphs, the agent reviews the boxes and writes the PT-BR, boxes come out pre-filled with the translation; (A) fill the placeholder boxes of already-built PSDs from the English scanlation and/or the Japanese raw embedded in the PSD. Use when the user asks to clean/erase text off manga pages, prepare pages for lettering, "generate PSDs/XCFs with two layers and text boxes", wants GIMP files instead of Photoshop, translate images/PSDs to Portuguese, or add translated text boxes over detected text.
+description: Turn comic/manga/art-book page scans into layered, letter-ready Photoshop PSDs or GIMP XCFs (native GIMP text layers), optionally translated to Brazilian Portuguese. Every mode writes a file with an "Original" raster layer, a "Copy" layer with the detected text erased (exact solid fill where the background is a single colour; text over art inpainted by a local Qwen-Image-Edit through ComfyUI, or left for the human with OVER_ART=leave), and one editable Photoshop paragraph text box per text block. Modes - (C) placeholder: folder of raw pages -> PSDs whose boxes hold "Lorem ipsum" in CCWildWords for a human letterer, fully automatic, no review; (B) translate: raw images of any size (including 5000-10000 px scans with tiny print, covers, colophons, catalogue inserts) -> detect every text block, merge Japanese vertical columns into paragraphs, the agent reviews the boxes and writes the PT-BR, boxes come out pre-filled with the translation; (A) fill the placeholder boxes of already-built PSDs from the English scanlation and/or the Japanese raw embedded in the PSD. Use when the user asks to clean/erase text off manga pages, prepare pages for lettering, "generate PSDs/XCFs with two layers and text boxes", wants GIMP files instead of Photoshop, translate images/PSDs to Portuguese, or add translated text boxes over detected text.
 ---
 
 # Manga Translator (PT-BR) - and letter-ready PSD prep
@@ -72,8 +72,9 @@ before the first round:
    (`--spreads STEM ...` keeps those scans as ONE file named `016-017`; the
    file name of a spread is the two page numbers). Everything else is
    unchanged. Check `<OUT>/split/review/` for the spreads.
-   The two halves are put side by side: no alignment and no fold removal
-   (removed on 2026-11-17); Diego does both by hand.
+   The two halves are aligned and the fold is redrawn by the local Qwen
+   model (`--seam ai`, the default again since 2026-11-29; add `--seam none`
+   to `SPLIT_ARGS` to put them side by side as scanned).
 3. Chinese/Japanese scans of manga read right-to-left: the first number is
    the RIGHT page - use `--rtl` (check a folio number on one scan).
 
@@ -277,6 +278,10 @@ context font (the log line says so; the letterer changes the font in GIMP).
   PSD in a folder, rerun-safe; rasters and text stay byte-exact.
 - `spread_from_pages.py <split dir> <pages dir> <out dir>` — rebuilds divided
   spreads as one PSD (see "Spreads stay in one file").
+- `reclean_psd.py <psd> ... [--output DIR] [--box x,y,w,h ...] [--spread LEFT RIGHT] [--fold auto|X]`
+  — adds a "Qwen clean" layer to finished PSDs: text over art erased by the
+  local Qwen model, spreads joined with no fold (see "Text over art is erased by
+  the local Qwen model").
 - `add_solid_layer.py <raw scan> <cleaned scan> <psd> ... (--in-place | --output-dir DIR) [--margin 0.15]`
   — adds a layer "Solid text erased + cut margin" to finished PSDs (see
   "Layer with only the solid-colour text erased").
@@ -387,7 +392,8 @@ and one paragraph Type layer **Text N** per detected block, pre-filled with
 "Lorem ipsum ..." in CCWildWords-Regular (10-32 px, from the box height) so
 the letterer sees the lettering font and just selects-and-types. Erased
 regions are filled with the predominant surrounding colour (exact solid fill
-on plain white/black/grey/coloured backgrounds; text over art is NOT erased).
+on plain white/black/grey/coloured backgrounds; text over art is inpainted
+by the local Qwen model, or left with `OVER_ART=leave`).
 Every page gets a PSD even with zero blocks (two identical rasters, no
 boxes), so a folder converts completely.
 
@@ -428,9 +434,10 @@ A page takes ~10-20 s.
 
 Writes into `<out_dir>/detect/`: `<stem>_cleaned.png` (the future Copy
 layer), `<stem>_mask.png` (every touched pixel), `<stem>_overlay.jpg`
-(red = solid fill, orange = text over art, left untouched, yellow = detected
+(red = solid fill, green = text over art, inpainted, orange = text over art,
+left untouched (`OVER_ART=leave`), yellow = detected
 strokes outside any text block - left untouched) and `<stem>_detect.json` (`text_blocks`,
-text components with method (`fill`/`left`) + sampled `bg_color`).
+text components with method (`fill`/`inpaint`/`left`) + sampled `bg_color`).
 Unreadable images are `SKIP`ped, not fatal. Batch several pages per call;
 one 1024 px inference is ~1.4 s.
 
@@ -460,8 +467,9 @@ node manga-translator-ptbr/scripts/validate_psds.mjs <out_dir> --placeholder
 (Original + Copy present, one Text layer per detected block, none empty.)
 Report pages processed, output location, layer structure, and per page:
 text the model left (yellow in the overlay is usually protected art, but
-check for real text the gate skipped) and the text left over art (orange)
-that Diego erases by hand.
+check for real text the gate skipped), the text over art the model erased
+(green: look at each one, the drawing under it is invented) and any left
+over art (orange) that Diego erases by hand.
 
 Photoshop notes: the font is referenced by PostScript name only (no font
 data embedded) - a machine without CCWildWords-Regular substitutes a
@@ -729,11 +737,46 @@ uniform background, fills every pixel that differs from the sampled
 background colour - which catches stylised titles the model misses. Each
 component is then filled with the sampled surrounding colour (exact solid
 fill - white/black/grey/red... backgrounds), or, when the surroundings are
-busy (art, screentone, hatching), **left untouched**: AI inpainting (Qwen /
-LaMa) was removed on 2026-11-17 because its results looked bad, so Diego
-erases text over art by hand from the Original layer.
-`<stem>_clean_overlay.jpg` tints what was touched (red = solid fill, orange =
-text over art, left) - check it before building.
+busy (art, screentone, hatching), **inpainted by the local Qwen model** (see
+below; `OVER_ART=leave` leaves it for Diego to erase by hand).
+`<stem>_clean_overlay.jpg` tints what was touched (red = solid fill, green =
+text over art, inpainted, orange = text over art, left) - check it before
+building.
+
+### Text over art is erased by the local Qwen model (default since 2026-11-29)
+
+`detect_text.py`, `clean_blocks.py` and `run_build_round.sh` erase the text
+over art too (the code of 747197f, switched off between 2026-11-17 and
+2026-11-29): each text group is selected and GIMPhoto's Generative Fill
+graph runs on the local Qwen-Image-Edit through ComfyUI (`inpaint_qwen.py`,
+`qwen_fill.py`, which starts the `comfyui` user unit when it is not
+running). The detector re-reads every result; a region with text left or a
+flat patch is redone with a new seed, then goes to LaMa. `INPAINT=lama`
+keeps everything on LaMa. About 100 s per crop on a 6 GB GPU, so
+`clean_blocks.py --budget SECONDS` may stop early: the rest is saved as
+`<stem>_pending_mask.png` and a rerun finishes it. The overlay shows these
+regions in green; `<stem>_art_text_mask.png` holds only what was NOT erased.
+The model invents the drawing under the text: look at every result.
+
+`OVER_ART=leave` in the environment switches it off: text over art is left
+untouched (orange in the overlay) for Diego to erase by hand. Use it for the
+"Solid text erased" layer below; `add_green_layer.py` sets it itself.
+
+For finished PSDs, `reclean_psd.py` adds the result as one more layer
+("Qwen clean") without touching the others:
+
+```bash
+<repo>/venv/bin/python manga-translator-ptbr/scripts/reclean_psd.py <psd> ... [--output DIR] [--box x,y,w,h ...] [--spread LEFT_LAYER RIGHT_LAYER] [--fold auto|X]
+```
+
+`--box` erases text the detector misses (as a selection drawn by hand).
+`--spread` (two page layers) and `--fold` (one scan holding both pages) join
+the halves with no visible fold first (split-scans' `spread_seam.py`: halves
+aligned from the straight lines crossing the fold, the fold redrawn by the
+model). Output goes to `~/Downloads/<psd folder name> recleaned/`; inputs are
+not modified. The model invents the drawing under the text and at the fold,
+so look at every result; the free "Clean" layer below is the no-AI
+alternative for the middle of spreads.
 
 ### The Original layer is a hidden Smart Object
 
@@ -752,7 +795,7 @@ wider than before:
 
 ```bash
 <repo>/venv/bin/python manga-translator-ptbr/scripts/detect_blocks.py <work> <raw scan>
-<repo>/venv/bin/python manga-translator-ptbr/scripts/clean_blocks.py <work>/detect/<stem>_detect.json
+OVER_ART=leave <repo>/venv/bin/python manga-translator-ptbr/scripts/clean_blocks.py <work>/detect/<stem>_detect.json
 <repo>/venv/bin/python manga-translator-ptbr/scripts/add_solid_layer.py <raw scan> <work>/detect/<stem>_cleaned.png <psd> ... --in-place
 ```
 
@@ -767,7 +810,8 @@ whole scan (a spread) gets the cleaned scan uncut. Back the PSDs up first
 ### Green screen layer (text over art + middle of spreads)
 
 Text on a single colour is erased on Copy; text over art (a character,
-screentone, speed lines) is left for the human. To show the human exactly
+screentone, speed lines) is erased by the Qwen model by default, or left for
+the human with `OVER_ART=leave`. To show the human exactly
 where that text is, finished PSDs get one more raster layer, **Green screen**
 (chroma green, RGB 0,177,64, transparent elsewhere), placed above the last
 raster layer and under the text boxes:
