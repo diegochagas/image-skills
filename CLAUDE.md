@@ -10,7 +10,9 @@ letter-ready or PT-BR translated PSD/XCF files; every text box it writes is
 sized to show its whole text and boxes that cover each other are moved
 apart), `split-scans` (double-page scans → one flattened PSD per page,
 scanner border cut, spine shadow turned back into paper; runs first inside
-manga-translator-ptbr for `NNN-MMM` scans), `clean-texts` (Higgsfield
+manga-translator-ptbr for `NNN-MMM` scans), `finish-pages` (the last pass on manga-translator-ptbr PSDs: canvas cropped
+to the page, one repaired `Finished` art layer, balloon text refit; QC sheets
+the agent checks, double pages skipped), `clean-texts` (Higgsfield
 text eraser: textless PNG copies, every pixel outside the erased text restored
 from the original; the agent QCs each result), `comic-downloader`
 (pattern-based page downloads from JSON site profiles), `psd-sync` (two folders of
@@ -107,6 +109,16 @@ edit them.
   `set_text_layers.mjs` and `add_and_fill_text_layers.mjs` call it
   (`--no-fit` skips it), `fit_text_boxes.mjs` applies it to finished PSDs.
   `add_text_stroke.mjs` adds the outside Layer Style stroke (white text → black, black → white; 3 px, 6 px for font size ≥ 60) to finished PSDs.
+
+- `finish-pages` (2026-12-01, recorded from Diego finishing 120/121 by hand):
+  `finish_pages.py` never edits its input and writes `<folder> finished/`;
+  `psd_finish.mjs` is its only PSD reader/writer (dump -> Python decides ->
+  apply), so adjustment layers, layer styles and text survive the crop. It
+  imports `page_guides.py` and `text_metrics.mjs` from `manga-translator-ptbr`
+  (the same straightening angle and the same text measuring), so the two
+  folders stay side by side. The thresholds are documented in its `SKILL.md`
+  ("Rules the scripts follow"); the balloon margin and growth limit are
+  calibrated on page 121 as Diego set it - recalibrate there, not per page.
 
 - `psd-xcf-convert` splits the work by who can do it: GIMP's own PSD
   loader/exporter carries pixels, groups, masks and modes; ag-psd

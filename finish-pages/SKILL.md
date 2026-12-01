@@ -1,0 +1,127 @@
+---
+name: finish-pages
+description: Finish the PSDs manga-translator-ptbr writes, the way Diego was finishing them by hand in PhotoCraft - crop the canvas to the page (neighbouring sheet, spine lines and scanner strip cut off), build one repaired art layer "Finished" (the Clean layer, Qwen pixels only where text sat over art, margins pure white with the page number kept, the fold's grey veil taken off full-bleed art) and resize every balloon's text box and font so the text fills the balloon. Takes a PSD or a folder; results go to a new folder in ~/Downloads with a QC sheet per page that the agent checks. Use when Diego asks to "finish the pages", "finaliza as páginas", "crop the PSDs to the page", "clean the margins", "fit the text to the balloons", "faz o acabamento", or after manga-translator-ptbr when the pages are translated and need the last pass before reading/export. Not for double pages (NNN-MMM): those are skipped and stay manual.
+---
+
+# finish-pages - the last pass on translated PSDs
+
+Recorded from Diego finishing pages 120 and 121 by hand (2026-12-01). What he
+did, and what the script does instead:
+
+| By hand | Script |
+| --- | --- |
+| Crop tool, zoomed in, on the page's inner edge, the scan edge and the bottom of the paper | `page_crop.py`: from the guides `add_clean_layer.py` left, moved inward past every straight line that runs along the side |
+| Toggle Clean / Qwen clean / Green screen, pick one, clone-stamp what Qwen garbled | `art_repair.with_qwen_text_areas`: Clean everywhere, Qwen only inside the Green screen mask; the agent checks those areas |
+| Select the outer margins (not the page number), fill white | `art_repair.whiten_margins` |
+| Warp the layer past the canvas, burn the spine glare (full-bleed pages) | the tighter crop + `art_repair.remove_spine_veil` |
+| Resize each text box to its balloon and raise the font size | `balloons.py` + `text_fill.mjs` |
+
+## Run
+
+```bash
+<repo>/venv/bin/python finish-pages/scripts/finish_pages.py <psd | folder> [--only STEM ...] [--from STEM] [--output DIR] [--no-text-fill] [--no-veil] [--dry-run] [--force]
+```
+
+`<repo>` is the image-skills checkout. Needs the shared `venv` (opencv,
+numpy), this skill's `node_modules` (`finish-pages/setup.sh`, run by the root
+`setup.sh`) and `manga-translator-ptbr/node_modules` (its `text_metrics.mjs`
+measures the text).
+
+- Output: `~/Downloads/<source folder> finished/<page>.psd` and
+  `_review/<page>.jpg` (+ `_review/<page>_qwen.jpg`); `$COMIC_OUTPUT_DIR`
+  replaces `~/Downloads`, `--output` the whole folder. **The input PSDs are
+  never modified.**
+- `--dry-run` writes only the QC sheets and prints the report lines.
+- One JSON line per page: `crop`, `size`, `crop_unsure`, `margins` (sides
+  whitened), `spine`, `veil_lift`, `qwen_px`, `texts_refit` (`"21>26"`),
+  `texts_kept`, `review`, `output`. A page it cannot do prints `FAIL` on
+  stderr and the run goes on.
+- Skipped, with the reason in the line: a PSD that already has a `Finished`
+  layer (`--force` redoes it) and **double pages** (`NNN-MMM` or a landscape
+  canvas) - their fold and outer edges stay manual.
+
+## Workflow
+
+1. **Dry run** the folder or the pages asked for:
+   `finish_pages.py <folder> --from 122 --dry-run`.
+2. **Look at every `_review/<page>.jpg`** (left: the base layer with the crop
+   in red; right: the finished art with the text boxes - green = refit,
+   labelled `old>new`, orange = left alone). Check:
+   - the red box is the page: no neighbouring sheet inside it, no art outside
+     it. `crop_unsure` names a left/right side where neither a guide nor an
+     edge line was found - that side is cut at the scan's own rectangle and
+     the neighbour may still show;
+   - margins: white on the right sides, page number still there, nothing of
+     the art (a balloon or figure that leaves its panel) cut off;
+   - a full-bleed spine edge is not left grey, and not darkened where there
+     was no veil (`veil_lift` > 0 means it was corrected).
+3. **Look at every `_review/<page>_qwen.jpg`** (base | finished, one row per
+   area where text sat over art). The model redraws those areas and sometimes
+   garbles them (the tree trunk on page 121). The script does not repair
+   that: list the pages and areas that look wrong for Diego - he fixes them
+   with the clone stamp on the `Finished` layer.
+4. Tell Diego what the sheets show (pages fine, pages with a wrong crop, a
+   cut margin, a Qwen artifact, texts left alone), then run without
+   `--dry-run` for the pages that are fine. Pages with a wrong crop are not
+   written "anyway": say so and leave them for him.
+
+## What the finished PSD holds
+
+Bottom to top: `Original` (visibility as it was; a Smart Object becomes plain
+pixels, since its embedded file cannot be cropped), the pipeline's other
+image layers **hidden** (`Copy`, `Qwen clean`, `Solid text erased + cut
+margin`, `Green screen`, `Clean`), the new `Finished` layer, the text layers
+(Layer Style stroke kept), the adjustment layers. All layers are cropped with
+the canvas ("Delete Cropped Pixels"); the guides are dropped, they marked the
+page edges that are now the canvas edges.
+
+## Rules the scripts follow (change them here, not by hand per page)
+
+- **Crop** (`page_crop.py`). A guide is not followed blindly, because a panel
+  border that spans the page looks like a page edge to the guide finder: a
+  top/bottom guide deeper than 3 % of the height is ignored, and so is a
+  left/right guide with only clean paper outside it. Top and bottom start at
+  the canvas border and lose only a scanner strip (up to 5 %). Each side then
+  moves inward past the innermost "edge line" within 30 px - a grey step that
+  runs along at least half of the side (spine lines, the paper edge).
+- **Base layer**: `Clean`; without it `Solid text erased + cut margin`, then
+  `Qwen clean`, then `Copy` (unstraightened). The Qwen layer is rotated by
+  the same angle `add_clean_layer.py` straightened `Clean` with.
+- **Margins** (`art_repair.py`). The art is the bounding box of the big ink
+  components, ignoring ink within 2.5 % of the border. A side has a margin
+  when, walking outward from the art, 10 px without ink come before the
+  border; from there to the border everything becomes white. Letter-sized
+  components above or below the art that do not touch the border are the
+  footer and stay. A side with ink all the way (bleed) is not touched, also
+  when only one panel on it bleeds.
+- **Spine veil**: only on the fold side (opposite the cut margin) and only
+  when that side has no margin. The black level of each column next to the
+  fold is compared with the columns further in; where it is lifted, levels
+  bring it back. Paper next to a dark panel is not a veil.
+- **Text** (`balloons.py`, `text_fill.mjs`). A box is in a balloon when at
+  least 45 % of it lies on one white area smaller than 12 % of the page.
+  The text is centred on the balloon and set at the biggest size between 60 %
+  and 125 % of its own at which every line stays inside the balloon at its
+  own height, 6 % of the balloon kept free along the outline; no text on a
+  page is set above 1.1 x the page's median. Both figures are calibrated on
+  page 121 as Diego set it (21 pt texts at 25-27 pt): starting from 21 pt the
+  script gives 26 / 25 / 26 where he chose 26 / 25 / 25. Boxes over art,
+  rotated boxes and hidden layers are left as they are.
+
+## Tests
+
+```bash
+<repo>/venv/bin/python -m unittest discover -s finish-pages/tests
+```
+
+Synthetic pages only (no scan or PSD lives in the repo): crop past a spine
+line and a scanner strip, a guide on a panel border ignored, margins whitened
+with the page number kept, a bleed page left alone, the veil removed and not
+invented, Qwen pixels only inside the mask, the balloon's room.
+
+## Not done by the script
+
+- Double pages.
+- Repairing what Qwen garbled (step 3).
+- Margins next to a panel on a side where another panel bleeds.
+- A left/right edge with no guide and no edge line (`crop_unsure`).
