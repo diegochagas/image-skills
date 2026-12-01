@@ -2,12 +2,14 @@
 """Finish pipeline PSDs the way they were being finished by hand: crop to the page, one repaired
 art layer, text filling its balloons.
 
-    finish_pages.py <psd | folder> [--only STEM ...] [--from STEM] [--output DIR]
+    finish_pages.py <psd | folder> [--only STEM ...] [--from STEM] [--output DIR] [--page-size WxH]
                     [--no-text-fill] [--no-veil] [--dry-run] [--force]
 
 Per PSD (a manga-translator-ptbr result, ideally with the "Clean" layer of add_clean_layer.py):
   1. the canvas is cropped to the page (page_crop.py): the neighbouring sheet, the spine lines
-     and the scanner strip go, every layer and text box moves with the page;
+     and the scanner strip go, every layer and text box moves with the page. --page-size gives
+     the book's trim size (from pages already finished by hand): of all the lines that could be
+     a page edge, the pair that far apart is used, so a panel border is never taken for one;
   2. a new layer "Finished" is added above the other image layers (art_repair.py): the Clean
      layer, with the Qwen pixels only where text sat over art, margins pure white (page number
      kept), and on a page whose art runs to the spine the fold's grey veil taken off the blacks.
@@ -42,7 +44,7 @@ import art_repair  # noqa: E402
 import balloons  # noqa: E402
 import page_layers  # noqa: E402
 import review_sheet  # noqa: E402
-from page_crop import Box, crop_box, unsure_sides  # noqa: E402
+from page_crop import Box, crop_box, snap_to_page_size, unsure_sides  # noqa: E402
 
 FINISHED = "Finished"
 SPREAD_NAME = re.compile(r"^\d+-\d+$")     # 124-125: two pages in one file
@@ -141,9 +143,20 @@ def write_plan(page: page_layers.PageLayers, crop: Box, art: np.ndarray, edits: 
     return plan_file
 
 
-def page_report(page: page_layers.PageLayers, crop: Box) -> Dict:
+def page_crop_box(page: page_layers.PageLayers, spread: bool, page_size: Optional[Tuple[int, int]]) -> Tuple[Box, List[str]]:
+    """(the crop of one page, what is unsure about it). With `page_size` the crop is snapped to the
+    book's trim size; a double page keeps its own width and takes only the height."""
+    gray = cv2.cvtColor(page.base, cv2.COLOR_BGR2GRAY)
+    rect = Box(*page_layers.page_rect(page.meta))
+    crop = crop_box(gray, page.meta["guides"], rect, spread)
+    if page_size is None:
+        return crop, unsure_sides(crop, rect, page.meta["width"])
+    want = (crop.right - crop.left, page_size[1]) if spread else page_size
+    return snap_to_page_size(gray, page.meta["guides"], rect, crop, want, spine_side(page.meta))
+
+
+def page_report(page: page_layers.PageLayers, crop: Box, unsure: List[str]) -> Dict:
     """Canvas and crop figures of one page for its report line."""
-    unsure = unsure_sides(crop, Box(*page_layers.page_rect(page.meta)), page.meta["width"])
     return {"canvas": [page.meta["width"], page.meta["height"]], "crop": list(crop),
             "size": [crop.right - crop.left, crop.bottom - crop.top], "crop_unsure": unsure}
 
@@ -156,8 +169,7 @@ def finish(psd: str, out_dir: str, a: argparse.Namespace) -> Dict:
         if FINISHED in page_layers.raster_names(page.meta) and not a.force:
             return {"page": stem, "skipped": f'already has a "{FINISHED}" layer (--force redoes it)'}
         spread = is_spread(stem, page.meta)
-        crop = crop_box(cv2.cvtColor(page.base, cv2.COLOR_BGR2GRAY), page.meta["guides"],
-                        Box(*page_layers.page_rect(page.meta)), spread)
+        crop, unsure = page_crop_box(page, spread, a.page_size)
         art, repairs = finished_art(page, crop, veil=not a.no_veil)
         texts = [cropped_text(text, crop) for text in page.meta["texts"]]
         edits = [] if a.no_text_fill else text_edits(texts, art, work)
@@ -167,7 +179,7 @@ def finish(psd: str, out_dir: str, a: argparse.Namespace) -> Dict:
         if not a.dry_run:
             dest = os.path.join(out_dir, f"{stem}.psd")
             page_layers.run_node("psd_finish.mjs", "apply", psd, write_plan(page, crop, art, edits, work), dest)
-    return {"page": stem, "spread": spread, "base": page.base_name, **page_report(page, crop), **repairs,
+    return {"page": stem, "spread": spread, "base": page.base_name, **page_report(page, crop, unsure), **repairs,
             "texts_refit": [f'{e["from"]:g}>{e["size"]:g}' for e in edits],
             "texts_kept": len([t for t in texts if not t["hidden"]]) - len(edits), "review": review, "output": dest}
 
@@ -184,12 +196,22 @@ def selected(source: str, only: Optional[List[str]], start: Optional[str]) -> Li
     return files
 
 
+def parse_size(text: str) -> Tuple[int, int]:
+    """"1711x2496" -> (1711, 2496). Raises argparse's error for anything else."""
+    match = re.fullmatch(r"(\d+)x(\d+)", text.strip().lower())
+    if not match:
+        raise argparse.ArgumentTypeError(f"expected WIDTHxHEIGHT in px such as 1711x2496, got {text!r}")
+    return int(match.group(1)), int(match.group(2))
+
+
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("source", help="a PSD or a folder of PSDs")
     ap.add_argument("--only", nargs="+", metavar="STEM", help="only these pages (file names without .psd)")
     ap.add_argument("--from", dest="start", metavar="STEM", help="only pages that sort at or after this one")
     ap.add_argument("--output", help="folder for the finished PSDs and _review/")
+    ap.add_argument("--page-size", type=parse_size, metavar="WxH",
+                    help="the book's page size in px (e.g. 1711x2496): every crop is snapped to it")
     ap.add_argument("--no-text-fill", action="store_true", help="leave every text box as it is")
     ap.add_argument("--no-veil", action="store_true", help="do not touch the grey veil next to the spine")
     ap.add_argument("--dry-run", action="store_true", help="write only the QC sheets")
