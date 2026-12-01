@@ -30,7 +30,9 @@ in `~/Downloads/<name> descriptions/`), `find-pages` (searches such a set and re
 paths of the pages that show something; the agent verifies the top hits by
 looking at them), `book-cover-kit` (phone photo of a book → flat cover, spine colours,
 ISBN from the barcode; pure OpenCV, used by book-menu), `comic-archive`, `pdf-psd-convert`, `image-utils`
-(CLI wrappers that pick flags from the request). `.claude/skills/` and
+(CLI wrappers that pick flags from the request). `print-etiqueta`
+(Mercado Livre labels PDF → page 1 laid out against the left printable
+limit, both stickers turned 90° / only etiqueta / only DACE, printed with `lp`). `.claude/skills/` and
 `.agents/skills/` contain symlinks to those folders; the `higgsfield-*`
 entries there are vendored third-party skills (`skills-lock.json`) — never
 edit them.
