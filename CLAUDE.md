@@ -12,7 +12,7 @@ apart), `split-scans` (double-page scans → one flattened PSD per page,
 scanner border cut, spine shadow turned back into paper; runs first inside
 manga-translator-ptbr for `NNN-MMM` scans), `finish-pages` (the last pass on manga-translator-ptbr PSDs: canvas cropped
 to the page, one repaired `Finished` art layer, balloon text refit; QC sheets
-the agent checks, double pages skipped), `clean-texts` (Higgsfield
+the agent checks; double pages only trimmed at their outer edges), `clean-texts` (Higgsfield
 text eraser: textless PNG copies, every pixel outside the erased text restored
 from the original; the agent QCs each result), `comic-downloader`
 (pattern-based page downloads from JSON site profiles), `psd-sync` (two folders of

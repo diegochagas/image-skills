@@ -1,6 +1,6 @@
 ---
 name: finish-pages
-description: Finish the PSDs manga-translator-ptbr writes, the way Diego was finishing them by hand in PhotoCraft - crop the canvas to the page (neighbouring sheet, spine lines and scanner strip cut off), build one repaired art layer "Finished" (the Clean layer, Qwen pixels only where text sat over art, margins pure white with the page number kept, the fold's grey veil taken off full-bleed art) and resize every balloon's text box and font so the text fills the balloon. Takes a PSD or a folder; results go to a new folder in ~/Downloads with a QC sheet per page that the agent checks. Use when Diego asks to "finish the pages", "finaliza as páginas", "crop the PSDs to the page", "clean the margins", "fit the text to the balloons", "faz o acabamento", or after manga-translator-ptbr when the pages are translated and need the last pass before reading/export. Not for double pages (NNN-MMM): those are skipped and stay manual.
+description: Finish the PSDs manga-translator-ptbr writes, the way Diego was finishing them by hand in PhotoCraft - crop the canvas to the page (neighbouring sheet, spine lines and scanner strip cut off), build one repaired art layer "Finished" (the Clean layer, Qwen pixels only where text sat over art, margins pure white with the page number kept, the fold's grey veil taken off full-bleed art) and resize every balloon's text box and font so the text fills the balloon. Takes a PSD or a folder; results go to a new folder in ~/Downloads with a QC sheet per page that the agent checks. Use when Diego asks to "finish the pages", "finaliza as páginas", "crop the PSDs to the page", "clean the margins", "fit the text to the balloons", "faz o acabamento", or after manga-translator-ptbr when the pages are translated and need the last pass before reading/export. Double pages (NNN-MMM) are finished too: only their outer edges are trimmed.
 ---
 
 # finish-pages - the last pass on translated PSDs
@@ -37,8 +37,9 @@ measures the text).
   `texts_kept`, `review`, `output`. A page it cannot do prints `FAIL` on
   stderr and the run goes on.
 - Skipped, with the reason in the line: a PSD that already has a `Finished`
-  layer (`--force` redoes it) and **double pages** (`NNN-MMM` or a landscape
-  canvas) - their fold and outer edges stay manual.
+  layer (`--force` redoes it).
+- **Double pages** (`NNN-MMM` or a landscape canvas, `"spread": true` in the
+  line) are finished like the others, except for the crop: see the rules.
 
 ## Workflow
 
@@ -84,6 +85,17 @@ page edges that are now the canvas edges.
   the canvas border and lose only a scanner strip (up to 5 %). Each side then
   moves inward past the innermost "edge line" within 30 px - a grey step that
   runs along at least half of the side (spine lines, the paper edge).
+- **Crop of a double page**. There is no neighbouring sheet beside it, and
+  the guide finder often marks its fold or a tone step between its halves.
+  Left and right are therefore treated like top and bottom: a guide counts
+  only within 8 % of the border, otherwise the side starts at the border and
+  loses a strip of spine lines or scanner background. The strip is walked
+  line by line and stops at clean paper, so the page's own margin and a
+  panel border behind it stay. Top and bottom are measured on each half
+  separately (two scans whose strips need not line up). Calibrated on the
+  spreads Diego finished by hand (3434 x 2491, 3442 x 2492): 124-125,
+  142-143 and 150-151 come out 3431-3438 x 2486-2489. The fold itself is
+  whatever `add_clean_layer.py` made of it; no veil is removed on a spread.
 - **Base layer**: `Clean`; without it `Solid text erased + cut margin`, then
   `Qwen clean`, then `Copy` (unstraightened). The Qwen layer is rotated by
   the same angle `add_clean_layer.py` straightened `Clean` with.
@@ -116,12 +128,12 @@ page edges that are now the canvas edges.
 
 Synthetic pages only (no scan or PSD lives in the repo): crop past a spine
 line and a scanner strip, a guide on a panel border ignored, margins whitened
-with the page number kept, a bleed page left alone, the veil removed and not
+with the page number kept, a double page losing only its border strips, a bleed page left alone, the veil removed and not
 invented, Qwen pixels only inside the mask, the balloon's room.
 
 ## Not done by the script
 
-- Double pages.
+- Repairing the fold of a double page (the Clean layer's repair is kept as it is).
 - Repairing what Qwen garbled (step 3).
 - Margins next to a panel on a side where another panel bleeds.
 - A left/right edge with no guide and no edge line (`crop_unsure`).

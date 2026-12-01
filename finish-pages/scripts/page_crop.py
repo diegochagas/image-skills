@@ -7,12 +7,17 @@ neighbouring sheet (the "cut margin"), the spine lines, the scanner strip under 
 moves each side inward past every straight line that runs along it (spine lines, the paper
 edge), the way the Crop tool is used by hand.
 
-    crop_box(gray, guides, page_rect) -> Box(left, top, right, bottom)
+    crop_box(gray, guides, page_rect, spread=False) -> Box(left, top, right, bottom)
 
 A guide is not followed blindly: a panel border that spans the page looks like a page edge to
 the guide finder. A top/bottom guide deeper than TRIM_ZONE is ignored, and so is a left/right
 guide with nothing but clean paper outside it (the side then starts from `page_rect`, the
 rectangle of the scan itself inside the canvas).
+
+A double page (spread=True) has no neighbouring sheet beside it, and the guide finder often
+marks its fold or a tone step between its halves. So its left and right sides are treated like
+top and bottom: only a guide within SPREAD_ZONE of the border counts, otherwise the side starts
+at the border and loses only a strip of spine lines or scanner background.
 """
 from typing import Dict, List, NamedTuple, Optional
 
@@ -20,6 +25,7 @@ import cv2
 import numpy as np
 
 TRIM_ZONE = 0.03        # top/bottom guides deeper than this share of the height are panel borders
+SPREAD_ZONE = 0.08      # a double page's left/right guides and border strips lie within this share of the width
 STRIP_ZONE = 0.05       # a scanner strip along the top/bottom border is at most this share of the height
 SEARCH_IN = 30          # px: edge lines are looked for this far inward of the starting position
 SEARCH_OUT = 6          # px: ... and this far outward (the guide can sit just inside the line)
@@ -28,6 +34,7 @@ STEP = 40               # grey-level step between the 3 px on each side
 STEP_REACH = 3          # px on each side of a step; the cut lands this far inside the last line
 PAPER = 200             # grey level above which a pixel is clean paper
 DIRTY_SHARE = 0.02      # a band with more than this share of non-paper pixels is not blank paper
+END_SKIP = 0.06         # share of a band's length left out at each end of the blank-paper test
 EDGE_SKIP = 12          # px next to the canvas border left out of the blank-paper test
 
 
@@ -57,10 +64,13 @@ def guide_positions(guides: List[Dict], size: int, direction: str) -> Dict[str, 
 
 
 def is_blank_paper(band: np.ndarray) -> bool:
-    """True when a band outside a guide is clean paper (so the guide is a panel border, not the page edge)."""
-    if band.size == 0:
+    """True when a band outside a guide or line is clean paper (so that is a panel border, not the page edge).
+    The two ends of the band are left out: a scanner strip crossing it there is not the band's own content."""
+    skip = int(END_SKIP * band.shape[0])
+    middle = band[skip:band.shape[0] - skip]
+    if middle.size == 0:
         return True
-    return float((band < PAPER).mean()) < DIRTY_SHARE
+    return float((middle < PAPER).mean()) < DIRTY_SHARE
 
 
 def side_start(profile_band: np.ndarray, guide: Optional[int], fallback: int, size: int, low: bool) -> int:
@@ -71,10 +81,10 @@ def side_start(profile_band: np.ndarray, guide: Optional[int], fallback: int, si
     return fallback if is_blank_paper(outside) else guide
 
 
-def trim_start(guide: Optional[int], size: int, low: bool) -> int:
-    """Starting position of a top/bottom side: the guide only when it is a trim near the border."""
+def trim_start(guide: Optional[int], size: int, low: bool, zone: float = TRIM_ZONE) -> int:
+    """Starting position of a side that is only trimmed: the guide when it lies within `zone` of the border."""
     edge = 0 if low else size
-    if guide is None or abs(guide - edge) > TRIM_ZONE * size:
+    if guide is None or abs(guide - edge) > zone * size:
         return edge
     return guide
 
@@ -96,38 +106,74 @@ def past_edge_lines(coherence: np.ndarray, start: int, low: bool, reach: int = S
     return min(len(coherence), max(lines) + STEP_REACH + 1) if low else max(0, min(lines) - STEP_REACH)
 
 
-def past_scanner_strip(gray_rows: np.ndarray, coherence: np.ndarray, low: bool) -> int:
-    """Top/bottom side that starts at the canvas border: moved inward past a strip of scanner
-    background, looked for within STRIP_ZONE. A line with clean paper outside it is a panel
-    border and stays. `gray_rows` has the side's lines as columns (the transposed page)."""
-    size = len(coherence)
-    cut = past_edge_lines(coherence, 0 if low else size, low, reach=int(STRIP_ZONE * size))
-    outside = gray_rows[:, :cut] if low else gray_rows[:, cut:]
-    return (0 if low else size) if is_blank_paper(outside) else cut
+def line_groups(lines: List[int]) -> List[List[int]]:
+    """Neighbouring line positions joined. Example: [58, 59, 60, 115, 116] -> [[58, 59, 60], [115, 116]]."""
+    groups: List[List[int]] = []
+    for x in sorted(lines):
+        if groups and x - groups[-1][-1] <= 2 * STEP_REACH:
+            groups[-1].append(x)
+        else:
+            groups.append([x])
+    return groups
 
 
-def trim_side(gray_rows: np.ndarray, coherence: np.ndarray, guide: Optional[int], low: bool) -> int:
-    """One top/bottom side: from its guide when that is a trim near the border, else from the border."""
+def past_border_strip(gray_lines: np.ndarray, coherence: np.ndarray, low: bool, zone: float) -> int:
+    """A side that starts at the canvas border: moved inward past a strip of scanner background or
+    spine lines, looked for within `zone`. Line by line from the border: a line is passed only
+    while what lies between it and the previous cut is not clean paper, so the walk stops at the
+    page's own margin and a panel border behind it stays. `gray_lines` has the side's lines as
+    columns (the page, transposed for top/bottom)."""
     size = len(coherence)
-    start = trim_start(guide, size, low)
+    cut = 0 if low else size
+    groups = line_groups(lines_near(coherence, cut, low, int(zone * size)))
+    for group in (groups if low else reversed(groups)):
+        band = gray_lines[:, cut:group[0]] if low else gray_lines[:, group[-1] + 1:cut]
+        if band.size and is_blank_paper(band):
+            break
+        cut = min(size, group[-1] + STEP_REACH + 1) if low else max(0, group[0] - STEP_REACH)
+    return cut
+
+
+def trim_side(gray_lines: np.ndarray, coherence: np.ndarray, guide: Optional[int], low: bool,
+              guide_zone: float = TRIM_ZONE, strip_zone: float = STRIP_ZONE) -> int:
+    """One side that is only trimmed: from its guide when that lies near the border, else from the border."""
+    size = len(coherence)
+    start = trim_start(guide, size, low, guide_zone)
     if start in (0, size):
-        return past_scanner_strip(gray_rows, coherence, low)
+        return past_border_strip(gray_lines, coherence, low, strip_zone)
     return past_edge_lines(coherence, start, low)
 
 
-def crop_box(gray: np.ndarray, guides: List[Dict], page_rect: Box) -> Box:
-    """The page inside a canvas-sized grey image of the straightened art.
-    Example: crop_box(clean_gray, meta["guides"], Box(269, 0, 2063, 2542)) -> Box(439, 0, 2036, 2490)."""
-    height, width = gray.shape
+def left_right(gray: np.ndarray, guides: List[Dict], page_rect: Box, spread: bool) -> tuple:
+    """(left, right) of the crop. Example: single page -> (439, 2036); spread -> (122, 3560)."""
+    width = gray.shape[1]
     vertical = guide_positions(guides, width, "vertical")
+    columns = step_coherence(gray)
+    if spread:
+        return (trim_side(gray, columns, vertical["low"], True, SPREAD_ZONE, SPREAD_ZONE),
+                trim_side(gray, columns, vertical["high"], False, SPREAD_ZONE, SPREAD_ZONE))
     left = side_start(gray, vertical["low"], page_rect.left, width, low=True)
     right = side_start(gray, vertical["high"], page_rect.right, width, low=False)
-    columns = step_coherence(gray)
-    left = past_edge_lines(columns, left, low=True)
-    right = past_edge_lines(columns, right, low=False)
+    return past_edge_lines(columns, left, low=True), past_edge_lines(columns, right, low=False)
+
+
+def row_coherence(gray_rows: np.ndarray, spread: bool) -> np.ndarray:
+    """Step coherence of the rows (`gray_rows` is the page transposed). A double page is two scans
+    side by side whose scanner strips need not line up, so each half is measured on its own."""
+    if not spread:
+        return step_coherence(gray_rows)
+    middle = gray_rows.shape[0] // 2
+    return np.maximum(step_coherence(gray_rows[:middle]), step_coherence(gray_rows[middle:]))
+
+
+def crop_box(gray: np.ndarray, guides: List[Dict], page_rect: Box, spread: bool = False) -> Box:
+    """The page inside a canvas-sized grey image of the straightened art.
+    Example: crop_box(clean_gray, meta["guides"], Box(269, 0, 2063, 2542)) -> Box(439, 0, 2036, 2490)."""
+    height = gray.shape[0]
+    left, right = left_right(gray, guides, page_rect, spread)
     horizontal = guide_positions(guides, height, "horizontal")
     gray_rows = np.ascontiguousarray(gray[:, left:right].T)
-    rows = step_coherence(gray_rows)
+    rows = row_coherence(gray_rows, spread)
     top = trim_side(gray_rows, rows, horizontal["low"], low=True)
     bottom = trim_side(gray_rows, rows, horizontal["high"], low=False)
     return Box(left, top, right, bottom)
