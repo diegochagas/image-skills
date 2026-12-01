@@ -1,0 +1,130 @@
+"""finish-pages checks on synthetic pages (no scan or PSD in the repo).
+
+Run: venv/bin/python -m unittest discover -s finish-pages/tests
+"""
+import sys
+import unittest
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import art_repair  # noqa: E402
+import balloons  # noqa: E402
+from page_crop import Box, crop_box  # noqa: E402
+
+WIDTH, HEIGHT = 1000, 1400
+
+
+def scan_with_neighbour() -> np.ndarray:
+    """Grey canvas: neighbour-sheet strip (0..150), spine line at 150, grey page art, scanner strip under 1350."""
+    rng = np.random.default_rng(7)
+    gray = rng.integers(120, 200, (HEIGHT, WIDTH), dtype=np.uint8)
+    gray[:, :150] = 250
+    gray[200:900, 20:120] = 60          # the neighbour's panel
+    gray[:, 150:154] = 30               # spine line
+    gray[1350:, :] = 70                 # scanner background under the paper
+    return gray
+
+
+def margin_page() -> np.ndarray:
+    """White page, one bordered panel, a spine shadow line near the left border and a page number."""
+    page = np.full((HEIGHT, WIDTH, 3), 250, np.uint8)
+    cv2.rectangle(page, (120, 150), (880, 1200), (0, 0, 0), 6)
+    page[400:900, 300:700] = 90
+    page[:, 6:10] = 40                  # spine line inside the edge zone
+    page[:, 10:60] = 215                # its grey shadow
+    cv2.putText(page, "121", (130, 1300), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 0), 3)
+    return page
+
+
+class CropBoxTest(unittest.TestCase):
+    def test_cuts_past_spine_line_and_scanner_strip(self) -> None:
+        guides = [{"direction": "vertical", "location": 150}]
+        box = crop_box(scan_with_neighbour(), guides, Box(0, 0, WIDTH, HEIGHT))
+        self.assertTrue(154 <= box.left <= 162, box)
+        self.assertEqual((box.top, box.right), (0, WIDTH))
+        self.assertTrue(1340 <= box.bottom <= 1350, box)
+
+    def test_ignores_a_guide_on_a_panel_border(self) -> None:
+        gray = np.full((HEIGHT, WIDTH), 250, np.uint8)
+        gray[140:146, 100:900] = 0      # a panel's top border, 10 % down the page
+        guides = [{"direction": "horizontal", "location": 140}]
+        self.assertEqual(crop_box(gray, guides, Box(0, 0, WIDTH, HEIGHT)), Box(0, 0, WIDTH, HEIGHT))
+
+
+class WhitenMarginsTest(unittest.TestCase):
+    def test_margins_go_white_and_the_page_number_stays(self) -> None:
+        page = margin_page()
+        out, sides = art_repair.whiten_margins(page)
+        self.assertEqual(sorted(sides), ["bottom", "left", "right", "top"])
+        self.assertTrue((out[:, :100] == 255).all())                       # spine line and shadow gone
+        self.assertTrue((out[1270:1310, 130:200] < 128).any())             # "121" kept
+        self.assertTrue(np.array_equal(out[150:1200, 120:880], page[150:1200, 120:880]))
+
+    def test_full_bleed_page_is_left_alone(self) -> None:
+        rng = np.random.default_rng(3)
+        page = np.repeat(rng.integers(0, 255, (HEIGHT, WIDTH, 1), dtype=np.uint8), 3, axis=2)
+        out, sides = art_repair.whiten_margins(page)
+        self.assertEqual(sides, [])
+        self.assertTrue(np.array_equal(out, page))
+
+
+class SpineVeilTest(unittest.TestCase):
+    def test_lifted_blacks_next_to_the_spine_come_back_down(self) -> None:
+        page = np.full((HEIGHT, WIDTH, 3), 30, np.uint8)
+        page[::7, ::5] = 240                                               # stars on a black sky
+        veiled = page.astype(np.float32)
+        ramp = np.linspace(80, 0, 50)[None, :, None]
+        veiled[:, :50] = np.clip(veiled[:, :50] + ramp * (255 - veiled[:, :50]) / 255, 0, 255)
+        out, lift = art_repair.remove_spine_veil(veiled.astype(np.uint8), "left")
+        self.assertGreater(lift, 40)
+        self.assertLess(float(np.median(out[:, 5:45])), 45)
+
+    def test_blank_paper_next_to_a_dark_panel_is_not_a_veil(self) -> None:
+        page = np.full((HEIGHT, WIDTH, 3), 250, np.uint8)
+        page[:, 100:] = 20
+        out, lift = art_repair.remove_spine_veil(page, "left")
+        self.assertEqual(lift, 0.0)
+        self.assertTrue(np.array_equal(out, page))
+
+
+class QwenAreasTest(unittest.TestCase):
+    def test_qwen_pixels_only_inside_the_green_mask(self) -> None:
+        clean = np.full((300, 300, 3), 200, np.uint8)
+        qwen = np.full((300, 300, 3), 50, np.uint8)
+        green = np.zeros((300, 300), np.uint8)
+        green[100:150, 100:150] = 255
+        out = art_repair.with_qwen_text_areas(clean, qwen, green)
+        self.assertEqual(int(out[125, 125, 0]), 50)
+        self.assertEqual(int(out[20, 20, 0]), 200)
+        self.assertEqual(int(out[125, 200, 0]), 200)
+
+
+class BalloonRoomTest(unittest.TestCase):
+    def balloon_page(self) -> np.ndarray:
+        gray = np.full((1200, 1200), 110, np.uint8)
+        cv2.ellipse(gray, (400, 400), (150, 200), 0, 0, 360, 255, cv2.FILLED)
+        cv2.ellipse(gray, (400, 400), (150, 200), 0, 0, 360, 0, 4)
+        gray[380:384, 430:434] = 0      # a scan speck inside the balloon
+        return gray
+
+    def test_room_is_centred_and_widest_in_the_middle(self) -> None:
+        room = balloons.balloon_room(self.balloon_page(), balloons.Rect(350, 350, 450, 450))
+        self.assertIsNotNone(room)
+        self.assertTrue(abs(room["cx"] - 400) <= 8 and abs(room["cy"] - 400) <= 8, room)
+        middle = room["half"][len(room["half"]) // 2]
+        self.assertGreater(middle, room["half"][3])
+        self.assertTrue(100 <= middle <= 150, middle)
+
+    def test_text_over_art_has_no_balloon(self) -> None:
+        self.assertIsNone(balloons.balloon_room(self.balloon_page(), balloons.Rect(20, 20, 120, 120)))
+
+    def test_open_white_page_is_not_a_balloon(self) -> None:
+        gray = np.full((800, 800), 255, np.uint8)
+        self.assertIsNone(balloons.balloon_room(gray, balloons.Rect(350, 350, 450, 450)))
+
+
+if __name__ == "__main__":
+    unittest.main()
