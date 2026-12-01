@@ -54,6 +54,24 @@ class CropBoxTest(unittest.TestCase):
         self.assertEqual(crop_box(gray, guides, Box(0, 0, WIDTH, HEIGHT)), Box(0, 0, WIDTH, HEIGHT))
 
 
+class SpreadCropTest(unittest.TestCase):
+    def spread(self) -> np.ndarray:
+        """White double page: scanner strip right of 1950, a full-height panel border at 1850, a tone step at 1400."""
+        gray = np.full((1400, 2000), 250, np.uint8)
+        gray[:, 1400:1850] = 180        # the right half scanned darker: a step the guide finder marks
+        gray[:, 1850:1856] = 0          # panel border along the whole height
+        gray[:, 1950:] = 60             # scanner background
+        gray[:, 40:44] = 30             # spine-like line near the left border
+        gray[:, :40] = 120
+        return gray
+
+    def test_spread_loses_only_its_border_strips(self) -> None:
+        guides = [{"direction": "vertical", "location": 1400}]
+        box = crop_box(self.spread(), guides, Box(0, 0, 2000, 1400), spread=True)
+        self.assertTrue(44 <= box.left <= 52, box)
+        self.assertTrue(1940 <= box.right <= 1950, box)     # margin right of the panel border kept
+
+
 class WhitenMarginsTest(unittest.TestCase):
     def test_margins_go_white_and_the_page_number_stays(self) -> None:
         page = margin_page()

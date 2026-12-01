@@ -17,8 +17,9 @@ Per PSD (a manga-translator-ptbr result, ideally with the "Clean" layer of add_c
 
 Output: <DIR>/<name>.psd plus QC sheets in <DIR>/_review/ (default DIR ~/Downloads/<source
 folder> finished, or $COMIC_OUTPUT_DIR/...). The input PSDs are never modified. A PSD that
-already has a "Finished" layer is skipped (--force finishes it again from its other layers), and
-so is a double page (NNN-MMM or a landscape canvas): its fold and outer edges are set by hand.
+already has a "Finished" layer is skipped (--force finishes it again from its other layers). A
+double page (NNN-MMM or a landscape canvas) is only trimmed on its left and right sides; its
+fold is whatever the Clean layer made of it.
 --dry-run prints each page's crop and repairs and writes only the QC sheets.
 
 Example: finish_pages.py ~/Downloads/Portuguese --from 122
@@ -63,7 +64,7 @@ def spine_side(meta: Dict) -> Optional[str]:
 
 
 def is_spread(stem: str, meta: Dict) -> bool:
-    """True for a double page, which this script does not crop (its fold and outer edges are set by hand)."""
+    """True for a double page: its left and right sides are only trimmed (page_crop.py, spread=True)."""
     return bool(SPREAD_NAME.match(stem)) or meta["width"] > SPREAD_ASPECT * meta["height"]
 
 
@@ -154,9 +155,9 @@ def finish(psd: str, out_dir: str, a: argparse.Namespace) -> Dict:
         page = page_layers.load_page(psd, work)
         if FINISHED in page_layers.raster_names(page.meta) and not a.force:
             return {"page": stem, "skipped": f'already has a "{FINISHED}" layer (--force redoes it)'}
-        if is_spread(stem, page.meta):
-            return {"page": stem, "skipped": "double page: not handled, finish it by hand"}
-        crop = crop_box(cv2.cvtColor(page.base, cv2.COLOR_BGR2GRAY), page.meta["guides"], Box(*page_layers.page_rect(page.meta)))
+        spread = is_spread(stem, page.meta)
+        crop = crop_box(cv2.cvtColor(page.base, cv2.COLOR_BGR2GRAY), page.meta["guides"],
+                        Box(*page_layers.page_rect(page.meta)), spread)
         art, repairs = finished_art(page, crop, veil=not a.no_veil)
         texts = [cropped_text(text, crop) for text in page.meta["texts"]]
         edits = [] if a.no_text_fill else text_edits(texts, art, work)
@@ -166,7 +167,7 @@ def finish(psd: str, out_dir: str, a: argparse.Namespace) -> Dict:
         if not a.dry_run:
             dest = os.path.join(out_dir, f"{stem}.psd")
             page_layers.run_node("psd_finish.mjs", "apply", psd, write_plan(page, crop, art, edits, work), dest)
-    return {"page": stem, "base": page.base_name, **page_report(page, crop), **repairs,
+    return {"page": stem, "spread": spread, "base": page.base_name, **page_report(page, crop), **repairs,
             "texts_refit": [f'{e["from"]:g}>{e["size"]:g}' for e in edits],
             "texts_kept": len([t for t in texts if not t["hidden"]]) - len(edits), "review": review, "output": dest}
 
