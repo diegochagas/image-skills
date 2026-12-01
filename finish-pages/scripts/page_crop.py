@@ -8,6 +8,7 @@ moves each side inward past every straight line that runs along it (spine lines,
 edge), the way the Crop tool is used by hand.
 
     crop_box(gray, guides, page_rect, spread=False) -> Box(left, top, right, bottom)
+    snap_to_page_size(gray, guides, page_rect, box, (width, height), spine) -> (Box, unsure axes)
 
 A guide is not followed blindly: a panel border that spans the page looks like a page edge to
 the guide finder. A top/bottom guide deeper than TRIM_ZONE is ignored, and so is a left/right
@@ -34,6 +35,7 @@ STEP = 40               # grey-level step between the 3 px on each side
 STEP_REACH = 3          # px on each side of a step; the cut lands this far inside the last line
 PAPER = 200             # grey level above which a pixel is clean paper
 DIRTY_SHARE = 0.02      # a band with more than this share of non-paper pixels is not blank paper
+SIZE_TOLERANCE = 0.012  # how far a pair of edges may be from the book's page size and still be the page
 END_SKIP = 0.06         # share of a band's length left out at each end of the blank-paper test
 EDGE_SKIP = 12          # px next to the canvas border left out of the blank-paper test
 
@@ -177,6 +179,63 @@ def crop_box(gray: np.ndarray, guides: List[Dict], page_rect: Box, spread: bool 
     top = trim_side(gray_rows, rows, horizontal["low"], low=True)
     bottom = trim_side(gray_rows, rows, horizontal["high"], low=False)
     return Box(left, top, right, bottom)
+
+
+def edge_candidates(coherence: np.ndarray, extra: List[int]) -> tuple:
+    """(positions a low side may be cut at, positions a high side may be cut at): just inside every
+    edge line of the whole image, plus `extra` (guides, the scan's rectangle, the canvas borders)."""
+    size = len(coherence)
+    groups = line_groups([int(x) for x in np.flatnonzero(coherence >= COHERENCE)])
+    low = sorted({min(size, g[-1] + STEP_REACH + 1) for g in groups} | set(extra))
+    high = sorted({max(0, g[0] - STEP_REACH) for g in groups} | set(extra))
+    return low, high
+
+
+def best_pair(low: List[int], high: List[int], want: int, near: tuple) -> Optional[tuple]:
+    """The (low, high) pair of candidates whose distance is within SIZE_TOLERANCE of `want`; among
+    several, the one closest to the cut `near` found without the size. None when no pair fits."""
+    pairs = [(a, b) for a in low for b in high if abs((b - a) - want) <= SIZE_TOLERANCE * want]
+    if not pairs:
+        return None
+    return min(pairs, key=lambda pair: (abs(pair[0] - near[0]) + abs(pair[1] - near[1]), abs(pair[1] - pair[0] - want)))
+
+
+def anchored(near: tuple, want: int, size: int, keep_high: bool) -> tuple:
+    """No pair of edges has the page's size: one side of `near` is kept and the other set `want` away."""
+    if keep_high:
+        high = min(size, max(near[1], want))
+        return high - want, high
+    low = max(0, min(near[0], size - want))
+    return low, low + want
+
+
+def snap_axis(coherence: np.ndarray, extra: List[int], near: tuple, want: int, keep_high: bool) -> tuple:
+    """((low, high) with the page's size on one axis, True when both ends are real edges)."""
+    size = len(coherence)
+    if want >= size:
+        return (0, size), False
+    low, high = edge_candidates(coherence, extra + [0, size])
+    pair = best_pair(low, high, want, near)
+    return (pair, True) if pair else (anchored(near, want, size, keep_high), False)
+
+
+def snap_to_page_size(gray: np.ndarray, guides: List[Dict], page_rect: Box, box: Box, page_size: tuple,
+                      spine: Optional[str]) -> tuple:
+    """(`box` moved to edges that give the book's page size, the axes where no such edges exist).
+    Every page of a book has one trim size, so of all the lines that could be a page edge the pair
+    that is `page_size` apart is the page; a panel border or a tone step is not. Where no pair
+    fits, the side next to the spine (else the bottom / the left) is kept and the other measured
+    from it. Example: Box(272, 180, 1718, 2540) with (1711, 2496) -> (Box(140, 0, 1851, 2496), [])."""
+    height, width = gray.shape
+    want_w, want_h = page_size
+    spots = [int(round(g["location"])) for g in guides if g["direction"] == "vertical"]
+    columns = step_coherence(gray)
+    (left, right), sure_x = snap_axis(columns, spots + [page_rect.left, page_rect.right],
+                                      (box.left, box.right), want_w, keep_high=spine == "right")
+    rows = step_coherence(np.ascontiguousarray(gray[:, left:right].T))
+    flat = [int(round(g["location"])) for g in guides if g["direction"] == "horizontal"]
+    (top, bottom), sure_y = snap_axis(rows, flat, (box.top, box.bottom), want_h, keep_high=box.bottom < height)
+    return Box(left, top, right, bottom), [axis for axis, sure in (("width", sure_x), ("height", sure_y)) if not sure]
 
 
 def unsure_sides(box: Box, page_rect: Box, width: int) -> List[str]:

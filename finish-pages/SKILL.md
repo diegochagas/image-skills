@@ -19,7 +19,7 @@ did, and what the script does instead:
 ## Run
 
 ```bash
-<repo>/venv/bin/python finish-pages/scripts/finish_pages.py <psd | folder> [--only STEM ...] [--from STEM] [--output DIR] [--no-text-fill] [--no-veil] [--dry-run] [--force]
+<repo>/venv/bin/python finish-pages/scripts/finish_pages.py <psd | folder> [--only STEM ...] [--from STEM] [--output DIR] [--page-size WxH] [--no-text-fill] [--no-veil] [--dry-run] [--force]
 ```
 
 `<repo>` is the image-skills checkout. Needs the shared `venv` (opencv,
@@ -31,6 +31,13 @@ measures the text).
   `_review/<page>.jpg` (+ `_review/<page>_qwen.jpg`); `$COMIC_OUTPUT_DIR`
   replaces `~/Downloads`, `--output` the whole folder. **The input PSDs are
   never modified.**
+- **`--page-size WxH`: always pass it for a book.** It is the book's trim
+  size in px, read off pages already finished by hand (list their canvas
+  sizes with `manga-translator-ptbr/scripts/list_layers.mjs` or any PSD
+  reader and take the median; "Portuguese" is `1711x2496`). Without it
+  about a third of the crops of the first folder run (2026-12-01, pages
+  124-235) were wrong: widths from 1364 to 1898 px for pages that are all
+  about 1710 wide.
 - `--dry-run` writes only the QC sheets and prints the report lines.
 - One JSON line per page: `crop`, `size`, `crop_unsure`, `margins` (sides
   whitened), `spine`, `veil_lift`, `qwen_px`, `texts_refit` (`"21>26"`),
@@ -49,9 +56,11 @@ measures the text).
    in red; right: the finished art with the text boxes - green = refit,
    labelled `old>new`, orange = left alone). Check:
    - the red box is the page: no neighbouring sheet inside it, no art outside
-     it. `crop_unsure` names a left/right side where neither a guide nor an
-     edge line was found - that side is cut at the scan's own rectangle and
-     the neighbour may still show;
+     it. `crop_unsure` names what the crop is not sure of: with
+     `--page-size`, the axis (`width`, `height`) where no two edges are the
+     page size apart, so one side was measured from the other; without it,
+     a left/right side cut at the scan's own rectangle because no guide or
+     edge line was found. Look at those pages first;
    - margins: white on the right sides, page number still there, nothing of
      the art (a balloon or figure that leaves its panel) cut off;
    - a full-bleed spine edge is not left grey, and not darkened where there
@@ -85,6 +94,15 @@ page edges that are now the canvas edges.
   the canvas border and lose only a scanner strip (up to 5 %). Each side then
   moves inward past the innermost "edge line" within 30 px - a grey step that
   runs along at least half of the side (spine lines, the paper edge).
+- **Page size** (`snap_to_page_size`, with `--page-size`). Every page of a
+  book has one trim size. Candidates for a page edge are all the edge lines
+  of the image, the guides, the scan's rectangle and the canvas borders; the
+  pair that is the page size apart (within 1.2 %) is the page, the one
+  closest to the first crop when several fit. A panel border or a tone step
+  is then never an edge. Where no pair fits (`crop_unsure` names `width` /
+  `height`), the side next to the spine, or the bottom when a scanner strip
+  was found, is kept and the other is measured from it; a canvas smaller
+  than the page size is left whole. A double page takes only the height.
 - **Crop of a double page**. There is no neighbouring sheet beside it, and
   the guide finder often marks its fold or a tone step between its halves.
   Left and right are therefore treated like top and bottom: a guide counts
@@ -127,7 +145,7 @@ page edges that are now the canvas edges.
 ```
 
 Synthetic pages only (no scan or PSD lives in the repo): crop past a spine
-line and a scanner strip, a guide on a panel border ignored, margins whitened
+line and a scanner strip, the page-size pair of edges winning over a panel border, a guide on a panel border ignored, margins whitened
 with the page number kept, a double page losing only its border strips, a bleed page left alone, the veil removed and not
 invented, Qwen pixels only inside the mask, the balloon's room.
 
@@ -136,4 +154,4 @@ invented, Qwen pixels only inside the mask, the balloon's room.
 - Repairing the fold of a double page (the Clean layer's repair is kept as it is).
 - Repairing what Qwen garbled (step 3).
 - Margins next to a panel on a side where another panel bleeds.
-- A left/right edge with no guide and no edge line (`crop_unsure`).
+- A page whose edges cannot be found (`crop_unsure`), and pages of another size than the book's (colour inserts).

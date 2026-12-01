@@ -12,7 +12,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import art_repair  # noqa: E402
 import balloons  # noqa: E402
-from page_crop import Box, crop_box  # noqa: E402
+from page_crop import Box, crop_box, snap_to_page_size  # noqa: E402
 
 WIDTH, HEIGHT = 1000, 1400
 
@@ -70,6 +70,32 @@ class SpreadCropTest(unittest.TestCase):
         box = crop_box(self.spread(), guides, Box(0, 0, 2000, 1400), spread=True)
         self.assertTrue(44 <= box.left <= 52, box)
         self.assertTrue(1940 <= box.right <= 1950, box)     # margin right of the panel border kept
+
+
+class PageSizeTest(unittest.TestCase):
+    def page_with_panel_border(self) -> np.ndarray:
+        """Page 100..900 wide between two edge lines, with a full-height panel border at 160 inside it."""
+        gray = np.full((HEIGHT, WIDTH), 250, np.uint8)
+        gray[:, :100] = 90              # neighbouring sheet
+        gray[:, 900:] = 90              # scanner background
+        gray[:, 160:166] = 0            # panel border that a guide was put on
+        gray[1300:, :] = 60             # scanner strip under the paper
+        return gray
+
+    def test_the_pair_of_edges_with_the_page_size_wins_over_a_panel_border(self) -> None:
+        gray = self.page_with_panel_border()
+        wrong = Box(170, 0, 900, 1300)  # what a guide on the panel border gives
+        box, unsure = snap_to_page_size(gray, [], Box(0, 0, WIDTH, HEIGHT), wrong, (790, 1294), "left")
+        self.assertEqual(unsure, [])
+        self.assertTrue(abs(box.left - 100) <= 8 and abs(box.right - 900) <= 8, box)
+        self.assertTrue(abs(box.bottom - 1300) <= 8 and box.top == 0, box)
+
+    def test_without_matching_edges_the_size_is_measured_from_the_spine_side(self) -> None:
+        gray = np.full((HEIGHT, WIDTH), 250, np.uint8)
+        box, unsure = snap_to_page_size(gray, [], Box(0, 0, WIDTH, HEIGHT), Box(50, 0, 990, 1400), (800, 1300), "right")
+        self.assertEqual(unsure, ["width", "height"])
+        self.assertEqual((box.right - box.left, box.bottom - box.top), (800, 1300))
+        self.assertEqual(box.right, 990)
 
 
 class WhitenMarginsTest(unittest.TestCase):
