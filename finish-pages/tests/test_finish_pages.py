@@ -17,7 +17,8 @@ import art_repair  # noqa: E402
 import balloons  # noqa: E402
 import finish_pages  # noqa: E402
 import page_footer  # noqa: E402
-from page_crop import Box, crop_box, snap_to_page_size  # noqa: E402
+from page_crop import Box, crop_box  # noqa: E402
+from page_size import snap_to_page_size  # noqa: E402
 
 WIDTH, HEIGHT = 1000, 1400
 
@@ -77,6 +78,32 @@ class SpreadCropTest(unittest.TestCase):
         self.assertTrue(1940 <= box.right <= 1950, box)     # margin right of the panel border kept
 
 
+    def bleeding_spread(self) -> np.ndarray:
+        """Art (20 px strokes, light somewhere on every line) between scanner background 0..60 and 1940..2000,
+        the paper edges too wavy to be edge lines."""
+        rng = np.random.default_rng(11)
+        strokes = rng.integers(40, 255, (1400, 100, 1), dtype=np.uint8)
+        gray = np.repeat(strokes, 20, axis=1)[:, :2000, 0].copy()
+        for row in range(0, 1400, 100):
+            wobble = int(rng.integers(0, 12))
+            gray[row:row + 100, :54 + wobble] = 80
+            gray[row:row + 100, 1946 - wobble:] = 80
+        return gray
+
+    def test_a_bleeding_spread_loses_the_scanner_background(self) -> None:
+        box = crop_box(self.bleeding_spread(), [], Box(0, 0, 2000, 1400), spread=True)
+        self.assertTrue(54 <= box.left <= 80, box)
+        self.assertTrue(1920 <= box.right <= 1946, box)
+
+    def test_the_strip_walk_stops_before_a_wide_band_of_art(self) -> None:
+        gray = self.spread()
+        gray[:, 1700:1850] = 150        # light grey art between the panel border and the paper edge
+        gray[:, 1850:1856] = 0
+        gray[:, 1940:1944] = 30         # the paper edge, an edge line
+        box = crop_box(gray, [], Box(0, 0, 2000, 1400), spread=True)
+        self.assertTrue(1900 <= box.right <= 1950, box)     # not the panel border at 1850
+
+
 class PageSizeTest(unittest.TestCase):
     def page_with_panel_border(self) -> np.ndarray:
         """Page 100..900 wide between two edge lines, with a full-height panel border at 160 inside it."""
@@ -101,6 +128,25 @@ class PageSizeTest(unittest.TestCase):
         self.assertEqual(unsure, ["width", "height"])
         self.assertEqual((box.right - box.left, box.bottom - box.top), (800, 1300))
         self.assertEqual(box.right, 990)
+
+
+    def test_the_page_is_measured_from_the_one_side_that_is_an_edge_line(self) -> None:
+        gray = np.full((HEIGHT, WIDTH), 250, np.uint8)
+        gray[:, :100] = 90              # neighbouring sheet: the paper's outer edge is a line at 100
+        found = Box(104, 0, WIDTH, HEIGHT)   # the spine side was never found: the canvas border
+        box, unsure = snap_to_page_size(gray, [], Box(0, 0, WIDTH, HEIGHT), found, (800, 1300), "right")
+        self.assertIn("width", unsure)
+        self.assertEqual((box.left, box.right), (104, 904))
+
+    def test_the_two_ends_of_the_scanner_background_are_the_page_on_a_bigger_scan(self) -> None:
+        rng = np.random.default_rng(13)
+        strokes = rng.integers(40, 255, (70, WIDTH, 1), dtype=np.uint8)
+        gray = np.repeat(strokes, 20, axis=0)[:HEIGHT, :, 0].copy()
+        gray[:30] = 70                  # scanner background above the paper
+        gray[1350:] = 70                # ... and under it: 1320 px apart, 1.5 % more than the book's 1300
+        box, unsure = snap_to_page_size(gray, [], Box(0, 0, WIDTH, HEIGHT), Box(0, 0, WIDTH, HEIGHT), (WIDTH, 1300), None)
+        self.assertNotIn("height", unsure)
+        self.assertTrue(abs(box.top - 30) <= 6 and abs(box.bottom - 1350) <= 6, box)
 
 
 class WhitenMarginsTest(unittest.TestCase):
@@ -230,6 +276,14 @@ class RunPagesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out_dir:
             status = finish_pages.run_pages(["/nowhere/122.psd"], out_dir, self.options(budget=-1))
             self.assertEqual(status, finish_pages.EXIT_BUDGET)
+
+
+class TextsApartTest(unittest.TestCase):
+    def test_two_texts_refit_onto_each_other_are_both_left_alone(self) -> None:
+        first = {"index": 1, "box": {"left": 100, "top": 100, "right": 300, "bottom": 200}}
+        second = {"index": 2, "box": {"left": 250, "top": 150, "right": 400, "bottom": 260}}
+        third = {"index": 3, "box": {"left": 600, "top": 100, "right": 700, "bottom": 200}}
+        self.assertEqual(balloons.apart([first, second, third]), [third])
 
 
 class SpineVeilTest(unittest.TestCase):

@@ -101,7 +101,7 @@ page edges that are now the canvas edges.
   the canvas border and lose only a scanner strip (up to 5 %). Each side then
   moves inward past the innermost "edge line" within 30 px - a grey step that
   runs along at least half of the side (spine lines, the paper edge).
-- **Page size** (`snap_to_page_size`, with `--page-size`). Every page of a
+- **Page size** (`page_size.snap_to_page_size`, with `--page-size`). Every page of a
   book has one trim size. Candidates for a page edge are all the edge lines
   of the image, the guides, the scan's rectangle and the canvas borders; the
   pair that is the page size apart (within 1.2 %) is the page, the one
@@ -110,6 +110,15 @@ page edges that are now the canvas edges.
   `height`), the side next to the spine, or the bottom when a scanner strip
   was found, is kept and the other is measured from it; a canvas smaller
   than the page size is left whole. A double page takes only the height.
+  Added for the pages held back on the first folder run (2026-12-02):
+  the two ends of the scanner background (lines whose brightest tenth is
+  still dark) are candidates too, and on their own they are the page when
+  within 3 % of the size - the last scans of "Portuguese" are 1.5 % bigger
+  (178-179 is 2533 px tall). When no pair fits and only one side of the
+  first crop sits on an edge line, the page is measured from that side (the
+  paper's outer edge of 222). Only then are weaker lines tried (a step along
+  30 % of the side): on a page whose art bleeds off both sides the paper
+  edge is no stronger (145).
 - **Crop of a double page**. There is no neighbouring sheet beside it, and
   the guide finder often marks its fold or a tone step between its halves.
   Left and right are therefore treated like top and bottom: a guide counts
@@ -121,6 +130,12 @@ page edges that are now the canvas edges.
   spreads Diego finished by hand (3434 x 2491, 3442 x 2492): 124-125,
   142-143 and 150-151 come out 3431-3438 x 2486-2489. The fold itself is
   whatever `add_clean_layer.py` made of it; no veil is removed on a spread.
+  The strip walk stops at a light band wider than 60 px between two lines:
+  that is art, not strip (226-227 was cut at a panel border 130 px inside
+  the page). Where the walk finds nothing - the paper edge of a bleeding
+  spread is too wavy to be an edge line - the side is cut where the scanner
+  background ends (178-179, 182-183, 224-225). Only as a fallback: dark art
+  that runs to the edge reads as background too (124-125).
 - **Base layer**: `Clean`; without it `Solid text erased + cut margin`, then
   `Qwen clean`, then `Copy` (unstraightened). The Qwen layer is rotated by
   the same angle `add_clean_layer.py` straightened `Clean` with.
@@ -167,7 +182,9 @@ page edges that are now the canvas edges.
   page is set above 1.1 x the page's median. Both figures are calibrated on
   page 121 as Diego set it (21 pt texts at 25-27 pt): starting from 21 pt the
   script gives 26 / 25 / 26 where he chose 26 / 25 / 25. Boxes over art,
-  rotated boxes and hidden layers are left as they are.
+  rotated boxes and hidden layers are left as they are, and so are texts
+  whose new boxes would overlap (two texts lettered in one balloon are both
+  centred on it: 174-175).
 
 ## Tests
 
@@ -177,7 +194,7 @@ page edges that are now the canvas edges.
 
 Synthetic pages only (no scan or PSD lives in the repo): crop past a spine
 line and a scanner strip, the page-size pair of edges winning over a panel border, a guide on a panel border ignored, margins whitened
-with the page number kept, a double page losing only its border strips, a bleed page left alone, the fold's strip whitened next to a margin and covered by stretched art on a bleed, an erased footer copied back (and not when it is still there, under a text layer, or has art under it), the veil removed and not
+with the page number kept, a double page losing only its border strips, a bleeding double page losing its scanner background, the strip walk stopping at art, the page measured from its one real edge, the background's two ends on a bigger scan, texts refit onto each other left alone, a bleed page left alone, the fold's strip whitened next to a margin and covered by stretched art on a bleed, an erased footer copied back (and not when it is still there, under a text layer, or has art under it), the veil removed and not
 invented, Qwen pixels only inside the mask, the balloon's room.
 
 ## Not done by the script
@@ -185,4 +202,10 @@ invented, Qwen pixels only inside the mask, the balloon's room.
 - Repairing the fold of a double page (the Clean layer's repair is kept as it is).
 - Repairing what Qwen garbled (step 3).
 - Margins next to a panel on a side where another panel bleeds.
-- A page whose edges cannot be found (`crop_unsure`), and pages of another size than the book's (colour inserts).
+- A page whose edges cannot be found (`crop_unsure`).
+- Pages of another size than the book's (colour inserts, fold-outs, covers):
+  run them without `--page-size` and judge the sheet. On "Portuguese" the
+  armour diagrams 230-231 and 232-233 came out right that way; the colour
+  insert 229 (cut at its inner frame) and the back cover 235 did not.
+- The spine strip where the art at the fold is flat black (222), and a band
+  of the sheets underneath beside a bleeding spread (178-179, 85 px).
