@@ -187,6 +187,21 @@ class FooterTest(unittest.TestCase):
         self.assertEqual(len(where), 1)
         self.assertLess(where[0].right, 400)
 
+    def test_a_tall_piece_of_art_beside_the_footer_does_not_join_it(self) -> None:
+        original = margin_page()
+        original[1220:1310, 215:225] = 0                                   # a balloon's tail right of "121"
+        erased = self.erased(original)
+        erased[1220:1310, 215:225] = 0
+        out, where = page_footer.restore_footer(erased, original, [])
+        self.assertEqual(len(where), 1)
+        self.assertLess(where[0].right, 215)
+
+    def test_a_sliver_of_scanner_strip_on_the_last_rows_is_not_art(self) -> None:
+        original = margin_page()
+        original[HEIGHT - 6:, :400] = 60
+        out, where = page_footer.restore_footer(self.erased(original), original, [])
+        self.assertEqual(len(where), 1)
+
     def test_erased_text_with_art_under_it_is_not_a_footer(self) -> None:
         original = margin_page()
         original[1340:1360, 100:400] = 0                                   # a panel border under the line

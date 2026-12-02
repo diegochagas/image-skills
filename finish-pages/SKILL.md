@@ -147,9 +147,10 @@ page edges that are now the canvas edges.
   line under the art ("Saint SEIYA volume I 122") with every other text, and
   nobody translates it, so `Clean` has blank paper there. The line is looked
   for on `Original` (aligned like the base) in the bottom 12 % of the page:
-  letter-sized ink joined into lines word by word (at most 60 px apart), each one horizontal (at most 2.5 % of the height
+  letter-sized ink joined into lines word by word (at most 60 px apart, and never into something taller than a line: a balloon's outline beside the footer stays out), each one horizontal (at most 2.5 % of the height
   tall, at least 1.5 times wider than tall) with nothing but paper under it
-  down to the border on the finished art - balloon text has a panel under
+  down to the border on the finished art (the last 0.8 % of the height is
+  not looked at: a sliver of scanner strip can sit there) - balloon text has a panel under
   it. When the finished art keeps less than 30 % of that line's ink, the
   line's pixels are copied from `Original` (paper made pure white). Not
   copied: a line a visible text layer already covers, and a footer that is
