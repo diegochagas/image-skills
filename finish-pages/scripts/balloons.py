@@ -9,7 +9,7 @@ rectangle inside it; half[i] is how far a centred line may reach to each side of
 top + i * step. Nothing is returned when the box is not in a balloon: text over art (too little
 white under it) or text on the open page (the white area is a big part of the page).
 """
-from typing import Dict, NamedTuple, Optional
+from typing import Dict, List, NamedTuple, Optional
 
 import cv2
 import numpy as np
@@ -105,3 +105,16 @@ def balloon_room(gray: np.ndarray, box: Rect) -> Optional[Dict]:
     centre = (core.left + core.right) * SCALE // 2
     half = [half_width(inner[row], centre) for row in range(0, inner.shape[0], ROW_STEP)]
     return {"cx": left + centre, "cy": top + (core.top + core.bottom) * SCALE // 2, "top": top, "step": ROW_STEP, "half": half}
+
+
+def boxes_overlap(a: Dict, b: Dict) -> bool:
+    """True when two {left, top, right, bottom} boxes share pixels."""
+    return a["left"] < b["right"] and b["left"] < a["right"] and a["top"] < b["bottom"] and b["top"] < a["bottom"]
+
+
+def apart(edits: List[Dict]) -> List[Dict]:
+    """The text edits whose new box overlaps no other edit's box. Two texts lettered in one balloon
+    are both centred on it by text_fill.mjs and land on each other (174-175); those stay as they
+    were lettered. Example: apart([a, b_over_a, c]) -> [c]."""
+    return [edit for edit in edits
+            if not any(other is not edit and boxes_overlap(edit["box"], other["box"]) for other in edits)]

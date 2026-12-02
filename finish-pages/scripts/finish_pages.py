@@ -47,7 +47,8 @@ import balloons  # noqa: E402
 import page_footer  # noqa: E402
 import page_layers  # noqa: E402
 import review_sheet  # noqa: E402
-from page_crop import Box, crop_box, snap_to_page_size, unsure_sides  # noqa: E402
+from page_crop import Box, crop_box, unsure_sides  # noqa: E402
+from page_size import snap_to_page_size  # noqa: E402
 
 FINISHED = "Finished"
 SPREAD_NAME = re.compile(r"^\d+-\d+$")     # 124-125: two pages in one file
@@ -131,7 +132,7 @@ def text_edits(texts: List[Dict], art: np.ndarray, work: str) -> List[Dict]:
     request_file = os.path.join(work, "text_fill.json")
     with open(request_file, "w", encoding="utf-8") as handle:
         json.dump(requests, handle)
-    return json.loads(page_layers.run_node("text_fill.mjs", request_file))
+    return balloons.apart(json.loads(page_layers.run_node("text_fill.mjs", request_file)))
 
 
 def reviewed_texts(texts: List[Dict], edits: List[Dict]) -> List[Dict]:
