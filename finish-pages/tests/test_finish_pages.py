@@ -115,6 +115,41 @@ class WhitenMarginsTest(unittest.TestCase):
         self.assertTrue(np.array_equal(out, page))
 
 
+class SpineStripTest(unittest.TestCase):
+    def strip_page(self) -> np.ndarray:
+        """Scan background (0..30) and shadow lines (30..60) along the left border; margin and a
+        panel on the upper half, art in 20 px strokes that runs into the fold on the lower half."""
+        rng = np.random.default_rng(5)
+        page = np.full((HEIGHT, WIDTH, 3), 250, np.uint8)
+        page[100:600, 200:800] = 90
+        blocks = rng.integers(0, 255, (HEIGHT - 700, WIDTH // 20, 1), dtype=np.uint8)   # 20 px wide strokes
+        page[700:, 60:] = np.repeat(blocks, 20, axis=1)[:, :WIDTH - 60]
+        page[:, :30] = 70
+        page[:, 30:60:6] = 120
+        return page
+
+    def test_margin_rows_go_white_up_to_their_paper(self) -> None:
+        page = self.strip_page()
+        out, done = art_repair.repair_spine_strip(page, "left")
+        self.assertTrue((out[:650, :55] == 255).all())                          # last line sits at x=54
+        self.assertTrue(np.array_equal(out[100:600, 200:800], page[100:600, 200:800]))
+        self.assertGreaterEqual(done["whitened"], 55)
+
+    def test_bleeding_art_is_stretched_over_the_strip(self) -> None:
+        page = self.strip_page()
+        out, done = art_repair.repair_spine_strip(page, "left")
+        self.assertAlmostEqual(done["stretched"], 60, delta=6)
+        self.assertGreater(float(out[750:, :30].std()), 30)                # art, not the flat background
+        self.assertTrue(np.array_equal(out[750:, 400:], page[750:, 400:]))  # untouched past the stretched span
+
+    def test_page_without_a_strip_is_left_alone(self) -> None:
+        page = margin_page()
+        page[:, :60] = 250
+        out, done = art_repair.repair_spine_strip(page, "left")
+        self.assertEqual(done, {"whitened": 0, "stretched": 0})
+        self.assertTrue(np.array_equal(out, page))
+
+
 class SpineVeilTest(unittest.TestCase):
     def test_lifted_blacks_next_to_the_spine_come_back_down(self) -> None:
         page = np.full((HEIGHT, WIDTH, 3), 30, np.uint8)

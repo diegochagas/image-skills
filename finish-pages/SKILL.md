@@ -13,7 +13,7 @@ did, and what the script does instead:
 | Crop tool, zoomed in, on the page's inner edge, the scan edge and the bottom of the paper | `page_crop.py`: from the guides `add_clean_layer.py` left, moved inward past every straight line that runs along the side |
 | Toggle Clean / Qwen clean / Green screen, pick one, clone-stamp what Qwen garbled | `art_repair.with_qwen_text_areas`: Clean everywhere, Qwen only inside the Green screen mask; the agent checks those areas |
 | Select the outer margins (not the page number), fill white | `art_repair.whiten_margins` |
-| Warp the layer past the canvas, burn the spine glare (full-bleed pages) | the tighter crop + `art_repair.remove_spine_veil` |
+| Warp the layer past the canvas, burn the spine glare (full-bleed pages) | `art_repair.repair_spine_strip` (bleeding art stretched over the fold's strip) + `art_repair.remove_spine_veil` |
 | Resize each text box to its balloon and raise the font size | `balloons.py` + `text_fill.mjs` |
 
 ## Run
@@ -40,7 +40,7 @@ measures the text).
   about 1710 wide.
 - `--dry-run` writes only the QC sheets and prints the report lines.
 - One JSON line per page: `crop`, `size`, `crop_unsure`, `margins` (sides
-  whitened), `spine`, `veil_lift`, `qwen_px`, `texts_refit` (`"21>26"`),
+  whitened), `spine`, `spine_strip` (`whitened` / `stretched` px), `veil_lift`, `qwen_px`, `texts_refit` (`"21>26"`),
   `texts_kept`, `review`, `output`. A page it cannot do prints `FAIL` on
   stderr and the run goes on.
 - Skipped, with the reason in the line: a PSD that already has a `Finished`
@@ -124,6 +124,18 @@ page edges that are now the canvas edges.
   components above or below the art that do not touch the border are the
   footer and stay. A side with ink all the way (bleed) is not touched, also
   when only one panel on it bleeds.
+- **Spine strip** (`art_repair.repair_spine_strip`, single pages). With the
+  page size kept, the paper that curves into the fold stays on the canvas as
+  a band of scan background and grey lines (80-150 px on pages 131-191).
+  Row by row from the spine border: a row with 24 px of clean paper within
+  9 % of the width is whitened up to that paper, when at least 100 such rows
+  come together (a margin; a white ray inside art is shorter). On the other
+  rows the art runs into the fold: the column where it starts is the first
+  one that differs from row to row (the strip looks the same in every row),
+  and the art from there on is stretched 25 % to reach the border - the Warp
+  done by hand. A text box left alone inside that stretched band (4 strip
+  widths) is up to one strip width off: look at it. Art as flat as the strip
+  (a black panel) is not found and the strip stays (`stretched: 0`).
 - **Spine veil**: only on the fold side (opposite the cut margin) and only
   when that side has no margin. The black level of each column next to the
   fold is compared with the columns further in; where it is lifted, levels
@@ -146,7 +158,7 @@ page edges that are now the canvas edges.
 
 Synthetic pages only (no scan or PSD lives in the repo): crop past a spine
 line and a scanner strip, the page-size pair of edges winning over a panel border, a guide on a panel border ignored, margins whitened
-with the page number kept, a double page losing only its border strips, a bleed page left alone, the veil removed and not
+with the page number kept, a double page losing only its border strips, a bleed page left alone, the fold's strip whitened next to a margin and covered by stretched art on a bleed, the veil removed and not
 invented, Qwen pixels only inside the mask, the balloon's room.
 
 ## Not done by the script

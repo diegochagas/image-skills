@@ -70,16 +70,18 @@ def is_spread(stem: str, meta: Dict) -> bool:
     return bool(SPREAD_NAME.match(stem)) or meta["width"] > SPREAD_ASPECT * meta["height"]
 
 
-def finished_art(page: page_layers.PageLayers, crop: Box, veil: bool) -> Tuple[np.ndarray, Dict]:
+def finished_art(page: page_layers.PageLayers, crop: Box, veil: bool, spread: bool = False) -> Tuple[np.ndarray, Dict]:
     """(the repaired art, cropped to the page; what was done to it)."""
     art = page.base if page.qwen is None else art_repair.with_qwen_text_areas(page.base, page.qwen, page.green)
     art = art[crop.top:crop.bottom, crop.left:crop.right]
+    spine, lift, strip = spine_side(page.meta), 0.0, {}
+    if spine and not spread:
+        art, strip = art_repair.repair_spine_strip(art, spine)
     art, margins = art_repair.whiten_margins(art)
-    spine, lift = spine_side(page.meta), 0.0
     if veil and spine and spine not in margins:
         art, lift = art_repair.remove_spine_veil(art, spine)
     redrawn = int((page.green[crop.top:crop.bottom, crop.left:crop.right] > 0).sum()) if page.qwen is not None else 0
-    return art, {"margins": margins, "spine": spine, "veil_lift": round(lift, 1), "qwen_px": redrawn}
+    return art, {"margins": margins, "spine": spine, "spine_strip": strip, "veil_lift": round(lift, 1), "qwen_px": redrawn}
 
 
 def cropped_text(text: Dict, crop: Box) -> Dict:
@@ -170,7 +172,7 @@ def finish(psd: str, out_dir: str, a: argparse.Namespace) -> Dict:
             return {"page": stem, "skipped": f'already has a "{FINISHED}" layer (--force redoes it)'}
         spread = is_spread(stem, page.meta)
         crop, unsure = page_crop_box(page, spread, a.page_size)
-        art, repairs = finished_art(page, crop, veil=not a.no_veil)
+        art, repairs = finished_art(page, crop, veil=not a.no_veil, spread=spread)
         texts = [cropped_text(text, crop) for text in page.meta["texts"]]
         edits = [] if a.no_text_fill else text_edits(texts, art, work)
         review = review_sheet.write_review(os.path.join(out_dir, "_review", stem), page.base, tuple(crop), art,
