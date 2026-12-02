@@ -28,7 +28,7 @@ QWEN = "Qwen clean"
 GREEN = "Green screen"
 ORIGINAL = "Original"
 BASE_FALLBACKS = (SOLID, QWEN, "Copy")
-DUMPED = (CLEAN, SOLID, QWEN, GREEN, "Copy")
+DUMPED = (CLEAN, SOLID, QWEN, GREEN, "Copy", ORIGINAL)
 NODE_HEAP_MB = 6144       # the PSDs hold several full-page layers
 
 
@@ -39,6 +39,7 @@ class PageLayers(NamedTuple):
     base_name: str
     qwen: Optional[np.ndarray]
     green: np.ndarray
+    original: Optional[np.ndarray] = None    # the scan itself, aligned with the base (page_footer.py reads the footer off it)
 
 
 def run_node(script: str, *args: str) -> str:
@@ -104,7 +105,9 @@ def load_page(psd: str, work: str) -> PageLayers:
     green = np.zeros((meta["height"], meta["width"]), np.uint8)
     if green_layer:
         green = aligned(on_canvas(meta, green_layer, cv2.IMREAD_UNCHANGED, 0), angle)[..., 0]
-    return PageLayers(meta, base_image, base["name"], qwen, green)
+    scan = layer_named(meta, ORIGINAL)
+    original = aligned(on_canvas(meta, scan, cv2.IMREAD_COLOR, 255), angle) if scan else None
+    return PageLayers(meta, base_image, base["name"], qwen, green, original)
 
 
 def raster_names(meta: Dict) -> List[str]:

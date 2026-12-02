@@ -1,6 +1,6 @@
 ---
 name: manga-translator-ptbr
-description: Turn comic/manga/art-book page scans into layered, letter-ready Photoshop PSDs or GIMP XCFs (native GIMP text layers), optionally translated to Brazilian Portuguese. Every mode writes a file with an "Original" raster layer, a "Copy" layer with the detected text erased (exact solid fill where the background is a single colour; text over art inpainted by a local Qwen-Image-Edit through ComfyUI, or left for the human with OVER_ART=leave), and one editable Photoshop paragraph text box per text block. Modes - (C) placeholder: folder of raw pages -> PSDs whose boxes hold "Lorem ipsum" in CCWildWords for a human letterer, fully automatic, no review; (B) translate: raw images of any size (including 5000-10000 px scans with tiny print, covers, colophons, catalogue inserts) -> detect every text block, merge Japanese vertical columns into paragraphs, the agent reviews the boxes and writes the PT-BR, boxes come out pre-filled with the translation; (A) fill the placeholder boxes of already-built PSDs from the English scanlation and/or the Japanese raw embedded in the PSD. Use when the user asks to clean/erase text off manga pages, prepare pages for lettering, "generate PSDs/XCFs with two layers and text boxes", wants GIMP files instead of Photoshop, translate images/PSDs to Portuguese, or add translated text boxes over detected text.
+description: Turn comic/manga/art-book page scans into layered, letter-ready Photoshop PSDs or GIMP XCFs (native GIMP text layers), optionally translated to Brazilian Portuguese. Every mode writes a file with an "Original" raster layer, a "Copy" layer with the detected text erased (exact solid fill where the background is a single colour; text over art inpainted by a local Qwen-Image-Edit through ComfyUI, or left for the human with OVER_ART=leave), and one editable Photoshop paragraph text box per text block. Modes - (C) placeholder: folder of raw pages -> PSDs whose boxes hold "Lorem ipsum" in CCWildWords for a human letterer, fully automatic, no review; (B) translate: raw images of any size (including 5000-10000 px scans with tiny print, covers, colophons, catalogue inserts) -> detect every text block, merge Japanese vertical columns into paragraphs, the agent reviews the boxes and writes the PT-BR, boxes come out pre-filled with the translation; (A) fill the placeholder boxes of already-built PSDs from the English scanlation and/or the Japanese raw embedded in the PSD. Use when the user asks to clean/erase text off manga pages, prepare pages for lettering, "generate PSDs/XCFs with two layers and text boxes", wants GIMP files instead of Photoshop, translate images/PSDs to Portuguese, or add translated text boxes over detected text. The printed footer (page number, running title under the art) is never erased, and every run ends with the finish-pages pass (canvas cropped to the page, repaired "Finished" art layer, text fitted to the balloons).
 ---
 
 # Manga Translator (PT-BR) - and letter-ready PSD prep
@@ -25,6 +25,19 @@ asks for GIMP/XCF - see "Output format" below.
   (from Mode C, or hand-made) get their "Lorem ipsum" replaced with real
   Brazilian Portuguese dialogue, sourced from the English scanlation and/or
   the Japanese raw embedded in the PSD.
+
+**Two rules for every mode** (Diego, 2026-12-02):
+
+- **The printed footer stays.** The line under the art (page number, running
+  title - "Saint SEIYA volume I 122") is not erased and gets no text box:
+  `footer_blocks.py` takes it out of the detected blocks in `detect_text.py`
+  and `detect_blocks.py` (it is listed as `footer_blocks` in the detect
+  json). See "The footer is never erased" below.
+- **The run ends with the finishing pass.** After the mode's own pipeline
+  (and the Solid / Green screen / Clean layers when they are asked for),
+  run the `finish-pages` skill on the PSDs - section "Last step of every
+  mode" below. The job is done when the finished PSDs exist and their QC
+  sheets were looked at, not when the translated PSDs do.
 
 Mode A works on any folder of page PSDs that follow this convention: one or
 more raster layers holding the original-language source page(s), a final
@@ -394,6 +407,8 @@ the letterer sees the lettering font and just selects-and-types. Erased
 regions are filled with the predominant surrounding colour (exact solid fill
 on plain white/black/grey/coloured backgrounds; text over art is inpainted
 by the local Qwen model, or left with `OVER_ART=leave`).
+The page's printed footer (page number, running title) is left as it is,
+without a box ("The footer is never erased" below).
 Every page gets a PSD even with zero blocks (two identical rasters, no
 boxes), so a folder converts completely.
 
@@ -583,8 +598,10 @@ is what the translation indices below refer to.
 
 What to box: every printed text that is *part of the page* - titles,
 captions, prices, form labels, stamps ("品切れ" -> "ESGOTADO"), ISBN
-lines, copyright, page numbers. Skip text that is artwork inside
-reproduced book-cover thumbnails.
+lines, copyright, page numbers inside the content (an index, a catalogue).
+Skip text that is artwork inside reproduced book-cover thumbnails, and the
+page's own footer (the page number / running title under the art): it is
+not detected as a block any more and must stay as printed - do not `add` it.
 
 ### B1b. Merge columns into paragraphs (folder path)
 
@@ -875,6 +892,60 @@ text boxes, built from the "Solid text erased + cut margin" layer
   after strip of each seam). A PSD that already has a "Clean" layer is
   refused, so the same command resumes a stopped run; `--replace` rebuilds
   that layer (`add_raster_layer.mjs --replace 1`).
+
+## The footer is never erased
+
+`scripts/footer_blocks.py` (`split_footer`), called by both detectors right
+after detection: a block is the footer when it is one horizontal line of
+small print (at most 3 % of the image height tall, at least 1.5 times wider
+than tall, at most 30 % of the height wide) whose centre lies in the bottom
+16 % of the image, with blank paper right under it (1.5 line heights). Text
+in a balloon or a caption box has its outline or the panel there, so it is
+still text. Footer blocks are not erased on any layer, get no text box and
+are written to the detect json as `footer_blocks`.
+
+- `FOOTER=erase` in the environment turns the rule off (a western comic
+  with borderless narration along the bottom of its pages would otherwise
+  keep that narration untranslated).
+- A reviewer who does want a box on it adds it by hand (`_manual.json`
+  `add`, or the translation file's `add`): the filter runs before the
+  manual overrides.
+- Not caught: a one-digit page number (not 1.5 times wider than tall) and a
+  footer printed over bleeding art. `finish-pages` copies an erased footer
+  back from `Original` (`page_footer.py`), which also covers PSDs built
+  before this rule.
+- Tests: `<repo>/venv/bin/python -m unittest discover -s manga-translator-ptbr/tests`.
+
+## Last step of every mode - finish the pages (`finish-pages`)
+
+When the PSDs of the run exist (after B4/B4b, Mode A's fill, Mode C's
+build, and after the Solid / Green screen / Clean layers when those are
+part of the job), finish them. This is the `finish-pages` skill; read its
+`SKILL.md` for the rules and the QC, the short form is:
+
+```bash
+# 1. dry run: QC sheets only. Repeat until it prints "ALL DONE" (a page takes about 45 s)
+<repo>/venv/bin/python finish-pages/scripts/finish_pages.py <psd folder> --dry-run --resume --budget 500 [--page-size WxH] [--no-text-fill]
+# 2. look at every <psd folder> finished/_review/<page>.jpg and <page>_qwen.jpg
+# 3. write the pages whose sheets are right
+<repo>/venv/bin/python finish-pages/scripts/finish_pages.py <psd folder> --only <stems> --resume --budget 500 [--page-size WxH] [--no-text-fill]
+```
+
+- Output: `~/Downloads/<psd folder name> finished/` - a second folder; the
+  PSDs this skill built are not modified.
+- `--page-size`: the book's trim size in px. For a book with pages already
+  finished by hand, the median of their canvas sizes. For a new book, do
+  the first dry run without it, take the median `size` of the single pages
+  whose line has an empty `crop_unsure`, and dry-run again with it.
+- **Mode C** (placeholder boxes): add `--no-text-fill` - "Lorem ipsum" is
+  not text to fit to a balloon; the letterer sets the boxes.
+- **XCF output** is not finished: `finish-pages` reads and writes PSD only.
+  Say so when the user asked for XCF.
+- A page whose crop is wrong on its sheet is not written "anyway": list it
+  for Diego, as `finish-pages` says.
+- The best result needs the **Clean** layer (`add_clean_layer.py`); without
+  it the finished art starts from `Solid text erased + cut margin`, then
+  `Qwen clean`, then `Copy`, unstraightened.
 
 ### Big-scan folder run (2026-09-05/06, 138-page 7008x10208 CLAMP Saint Seiya doujinshi)
 

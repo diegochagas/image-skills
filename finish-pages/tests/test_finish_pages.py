@@ -2,7 +2,10 @@
 
 Run: venv/bin/python -m unittest discover -s finish-pages/tests
 """
+import argparse
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,6 +15,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import art_repair  # noqa: E402
 import balloons  # noqa: E402
+import finish_pages  # noqa: E402
+import page_footer  # noqa: E402
 from page_crop import Box, crop_box, snap_to_page_size  # noqa: E402
 
 WIDTH, HEIGHT = 1000, 1400
@@ -148,6 +153,68 @@ class SpineStripTest(unittest.TestCase):
         out, done = art_repair.repair_spine_strip(page, "left")
         self.assertEqual(done, {"whitened": 0, "stretched": 0})
         self.assertTrue(np.array_equal(out, page))
+
+
+class FooterTest(unittest.TestCase):
+    def erased(self, page: np.ndarray) -> np.ndarray:
+        """`page` as the translator leaves it: the footer line under the panel is blank paper."""
+        out = page.copy()
+        out[1260:1320, 100:400] = 250
+        return out
+
+    def test_an_erased_footer_comes_back_from_the_original(self) -> None:
+        original = margin_page()
+        out, where = page_footer.restore_footer(self.erased(original), original, [])
+        self.assertEqual(len(where), 1)
+        self.assertTrue((out[1270:1310, 130:200] < 128).any())             # "121" is back
+        self.assertTrue(np.array_equal(out[:1250], self.erased(original)[:1250]))
+
+    def test_a_footer_still_on_the_art_is_not_copied_again(self) -> None:
+        original = margin_page()
+        out, where = page_footer.restore_footer(original, original, [])
+        self.assertEqual(where, [])
+        self.assertTrue(np.array_equal(out, original))
+
+    def test_a_text_layer_on_the_footer_keeps_it_away(self) -> None:
+        original = margin_page()
+        out, where = page_footer.restore_footer(self.erased(original), original, [art_repair.Rect(120, 1260, 300, 1320)])
+        self.assertEqual(where, [])
+
+    def test_a_wider_line_of_art_does_not_hide_the_footer(self) -> None:
+        original = margin_page()
+        cv2.putText(original, "ZZZZZZZZ", (500, 1300), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 0), 3)   # still on the art
+        out, where = page_footer.restore_footer(self.erased(original), original, [])
+        self.assertEqual(len(where), 1)
+        self.assertLess(where[0].right, 400)
+
+    def test_erased_text_with_art_under_it_is_not_a_footer(self) -> None:
+        original = margin_page()
+        original[1340:1360, 100:400] = 0                                   # a panel border under the line
+        out, where = page_footer.restore_footer(self.erased(original), original, [])
+        self.assertEqual(where, [])
+
+
+class RunPagesTest(unittest.TestCase):
+    def options(self, **changes: object) -> argparse.Namespace:
+        return argparse.Namespace(**{"resume": True, "budget": None, "dry_run": False, **changes})
+
+    def test_resume_skips_a_page_already_written(self) -> None:
+        with tempfile.TemporaryDirectory() as out_dir:
+            Path(out_dir, "122.psd").write_bytes(b"")
+            # finish() would fail on this missing PSD: status 0 proves it was not called
+            self.assertEqual(finish_pages.run_pages(["/nowhere/122.psd"], out_dir, self.options()), 0)
+
+    def test_a_dry_run_is_resumed_by_its_review_sheet(self) -> None:
+        with tempfile.TemporaryDirectory() as out_dir:
+            os.makedirs(os.path.join(out_dir, "_review"))
+            Path(out_dir, "_review", "122.jpg").write_bytes(b"")
+            self.assertTrue(finish_pages.already_done("/nowhere/122.psd", out_dir, dry_run=True))
+            self.assertFalse(finish_pages.already_done("/nowhere/122.psd", out_dir, dry_run=False))
+
+    def test_a_spent_budget_starts_no_new_page(self) -> None:
+        with tempfile.TemporaryDirectory() as out_dir:
+            status = finish_pages.run_pages(["/nowhere/122.psd"], out_dir, self.options(budget=-1))
+            self.assertEqual(status, finish_pages.EXIT_BUDGET)
 
 
 class SpineVeilTest(unittest.TestCase):

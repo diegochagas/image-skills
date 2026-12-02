@@ -40,6 +40,9 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import footer_blocks  # noqa: E402
+
 MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models", "comictextdetector.pt.onnx")  # <skill>/models
 SIZE = 1024
 SEG_THRESH = 0.3
@@ -147,7 +150,8 @@ def detect_page(sess, path, out_dir, erase_art=None):
     inp = canvas[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255.0
     blk, seg, det = sess.run(["blk", "seg", "det"],
                              {"images": np.ascontiguousarray(inp)})
-    blocks = text_blocks(blk[0], scale, w, h)
+    # the printed footer (page number) is not text to erase: footer_blocks.py
+    blocks, footer = footer_blocks.split_footer(text_blocks(blk[0], scale, w, h), cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
     seg = seg[0, 0]
     det = det[0, 0]
     if det.min() < -0.01 or det.max() > 1.01:      # logits -> sigmoid
@@ -259,7 +263,7 @@ def detect_page(sess, path, out_dir, erase_art=None):
 
     out = {"source": os.path.abspath(path), "size": [w, h],
            "text_mask": os.path.join(out_dir, f"{stem}_mask.png"),
-           "cleaned": cleaned_path, "text_blocks": blocks,
+           "cleaned": cleaned_path, "text_blocks": blocks, "footer_blocks": footer,
            "components": comps, "skipped_non_text": skipped}
     if method:
         out["inpaint_method"] = method
