@@ -22,28 +22,36 @@ FOOTER_ZONE = 0.12        # share of the page height, from the bottom, where the
 LINE_MAX_HEIGHT = 0.025   # a footer line is at most this share of the page height tall (seen: 45 px of 2490)
 LINE_ASPECT = 1.5         # ... and at least this many times wider than tall (a bare "122" is 2 : 1)
 BELOW_SPECK = 20          # ink px the finished art may hold under the line and still be blank margin
+EDGE_ROWS = 0.008         # share of the page height along the bottom border left out of that test (20 px)
 WORD_GAP = 60             # px between two words of one footer line at most (seen: ~25 px before "volume")
 LINE_MIN_HEIGHT = 12      # px: lower than this is dust
 MISSING_SHARE = 0.30      # the footer is gone when the finished art keeps less than this share of its ink
 PAPER = 200               # grey level from which a copied pixel is paper and becomes pure white
 
 
-def continues(line: Rect, box: Rect) -> bool:
-    """True when `box` is the next word of `line`: on the same height, at most WORD_GAP to its right."""
-    return box.top < line.bottom and line.top < box.bottom and box.left - line.right <= WORD_GAP
+def joined(line: Rect, box: Rect) -> Rect:
+    """The rectangle around both. Example: joined(Rect(0, 0, 5, 5), Rect(8, 1, 12, 6)) -> Rect(0, 0, 12, 6)."""
+    return Rect(min(line.left, box.left), min(line.top, box.top), max(line.right, box.right), max(line.bottom, box.bottom))
 
 
-def text_lines(boxes: List[Rect]) -> List[Rect]:
-    """Boxes joined into lines, left to right. Example: the boxes of "123", "Saint", "SEIYA" -> one Rect;
-    a speck of art on the same height further away stays its own line."""
+def continues(line: Rect, box: Rect, max_height: float) -> bool:
+    """True when `box` is the next word of `line`: on the same height, at most WORD_GAP to its right,
+    and the two together still as low as one line of print (a piece of a balloon's outline or of
+    the art next to the footer is taller: 164-165)."""
+    beside = box.top < line.bottom and line.top < box.bottom and box.left - line.right <= WORD_GAP
+    return beside and joined(line, box).bottom - joined(line, box).top <= max_height
+
+
+def text_lines(boxes: List[Rect], max_height: float) -> List[Rect]:
+    """Boxes joined into lines no taller than `max_height`, left to right. Example: the boxes of
+    "123", "Saint", "SEIYA" -> one Rect; a speck of art further away stays its own line."""
     lines: List[Rect] = []
     for box in sorted(boxes, key=lambda b: b.left):
-        at = next((i for i, line in enumerate(lines) if continues(line, box)), None)
+        at = next((i for i, line in enumerate(lines) if continues(line, box, max_height)), None)
         if at is None:
             lines.append(box)
-            continue
-        line = lines[at]
-        lines[at] = Rect(line.left, min(line.top, box.top), max(line.right, box.right), max(line.bottom, box.bottom))
+        else:
+            lines[at] = joined(lines[at], box)
     return lines
 
 
@@ -61,8 +69,11 @@ def footer_lines(original_gray: np.ndarray, art_gray: np.ndarray) -> List[Rect]:
     height, width = original_gray.shape
     zone = Rect(0, 0, width, int((1 - FOOTER_ZONE) * height))   # footer_boxes keeps what lies under this "art"
     letters = footer_boxes(ink_components(original_gray, skip_frame=False), zone, width, height)
-    return [line for line in text_lines(letters) if is_footer_shape(line, width, height)
-            and ink_inside(art_gray, Rect(line.left, line.bottom, line.right, height)) <= BELOW_SPECK]
+    # the last rows of the canvas can hold a sliver of scanner strip, which is not art (216-217)
+    floor = height - int(EDGE_ROWS * height)
+    lines = text_lines(letters, LINE_MAX_HEIGHT * height + 2 * FOOTER_PAD)
+    return [line for line in lines if is_footer_shape(line, width, height)
+            and ink_inside(art_gray, Rect(line.left, line.bottom, line.right, floor)) <= BELOW_SPECK]
 
 
 def is_missing(line: Rect, art_gray: np.ndarray, original_gray: np.ndarray, occupied: List[Rect]) -> bool:
