@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """The art layer of a finished page, built from the pipeline's layers and repaired after the crop.
 
-Three repairs, each one a thing done by hand before this existed:
+Four repairs, each one a thing done by hand before this existed:
 
   with_qwen_text_areas  text over art: the "Qwen clean" pixels are used ONLY inside the
                         "Green screen" mask (grown and feathered); every other pixel stays the
                         straightened "Clean" layer, so a model artifact cannot leave the text areas.
+  repair_spine_strip    the strip of scan background and shadow lines the fold leaves along the
+                        spine edge: white, row by row, up to where the row's clean paper starts;
+                        where the art runs into the fold, the art is stretched over it.
   whiten_margins        a page with white margins: everything outside the art's bounding box
                         becomes pure white (spine shadow, edge lines, specks), except the page
                         number / footer text.
@@ -33,6 +36,13 @@ FOOTER_MIN = 8            # px: anything lower is a speck
 BORDER_GAP = 4            # px a footer must keep from the canvas border (what touches it is scan junk)
 QWEN_GROW = 9             # px the Green screen mask is grown before the Qwen pixels are used
 QWEN_FEATHER = 7          # px (odd) of blur on that mask's edge
+STRIP_ZONE = 0.09         # share of the width next to the spine where the fold's shadow lines lie (82-150 px seen, pages 131-191)
+STRIP_PAPER = 200         # grey level above which a pixel is clean paper
+STRIP_RUN = 24            # px of clean paper in a row that end the strip (the gaps between its lines are narrower)
+STRIP_ROWS = 100          # px: a margin next to the fold is at least this tall
+ART_SPREAD = 40           # grey levels of row-to-row spread from which a column is art, not strip
+ART_RUN = 30              # px of such columns in a row that are the art's start
+STRETCH_SPAN = 4          # the art is stretched from this many strip widths (so by 25 %)
 VEIL_BAND = 0.08          # share of the width next to the spine that is examined
 VEIL_ROWS = 12            # the band is measured in this many row groups
 VEIL_MIN = 8              # grey levels of lifted black needed before a column is corrected
@@ -121,6 +131,63 @@ def margin_bands(gray: np.ndarray, art: Rect) -> Dict[str, Rect]:
              "top": lambda g: Rect(0, 0, width, art.top - g - MARGIN_PAD),
              "bottom": lambda g: Rect(0, art.bottom + g + MARGIN_PAD, width, height)}
     return {side: bands[side](gap) for side, gap in starts.items() if gap is not None}
+
+
+def strip_widths(gray: np.ndarray) -> np.ndarray:
+    """Per row: how many px from x=0 lie before the first STRIP_RUN px of clean paper; -1 when there
+    is no such run within STRIP_ZONE (art that runs into the fold). Example: lines up to x=80 -> 81."""
+    zone = int(STRIP_ZONE * gray.shape[1])
+    paper = (gray[:, :zone + STRIP_RUN] > STRIP_PAPER).astype(np.float32)
+    # a box filter anchored at its first px: 1.0 where the STRIP_RUN px from x on are all paper
+    runs = cv2.blur(paper, (STRIP_RUN, 1), anchor=(0, 0), borderType=cv2.BORDER_CONSTANT)[:, :zone] > 0.999
+    return np.where(runs.any(axis=1), runs.argmax(axis=1), -1)
+
+
+def margin_rows(widths: np.ndarray) -> np.ndarray:
+    """Rows where the page has a margin next to the fold: paper found, over at least STRIP_ROWS rows
+    in a run (a white ray or highlight inside bleeding art is shorter). Example: -> bool per row."""
+    has_paper = (widths >= 0).astype(np.uint8)[:, None]
+    return cv2.morphologyEx(has_paper, cv2.MORPH_OPEN, np.ones((STRIP_ROWS, 1), np.uint8))[:, 0] > 0
+
+
+def art_start(gray: np.ndarray, rows: np.ndarray) -> int:
+    """Column where bleeding art starts behind the fold's strip, measured on `rows`: the strip
+    (scan background, shadow lines) looks the same in every row, art does not. 0 = not found
+    (too few rows, or art as uniform as the strip). Example: strip up to x=99 -> 100."""
+    zone = int(STRIP_ZONE * gray.shape[1])
+    if int(rows.sum()) < STRIP_ROWS:
+        return 0
+    band = cv2.blur(gray[rows][:, :zone + ART_RUN].astype(np.float32), (10, 1))
+    varied = (band.std(axis=0) >= ART_SPREAD).astype(np.float32)[None, :]
+    runs = cv2.blur(varied, (ART_RUN, 1), anchor=(0, 0), borderType=cv2.BORDER_CONSTANT)[0, :zone] > 0.999
+    return int(runs.argmax()) if runs.any() else 0
+
+
+def stretched_over_strip(work: np.ndarray, rows: np.ndarray, start: int) -> np.ndarray:
+    """`work` with, on `rows`, the art right of `start` stretched to the border (the Warp done by hand)."""
+    span = start + STRETCH_SPAN * start
+    out = work.copy()
+    out[rows, :span] = cv2.resize(work[rows, start:span], (span, int(rows.sum())), interpolation=cv2.INTER_LINEAR)
+    return out
+
+
+def repair_spine_strip(page: np.ndarray, spine: str) -> Tuple[np.ndarray, Dict[str, int]]:
+    """(page without the fold's strip along the `spine` edge, {"whitened": widest px made white,
+    "stretched": px the bleeding art was stretched over}). Rows with a margin go white up to their
+    clean paper; rows whose art runs into the fold get that art stretched over the strip.
+    WHY: with --page-size the crop keeps the book's width, so the part of the paper that curves
+    into the fold stays on the canvas as a band of scan background and grey lines (held-back
+    pages 131, 139, 147, 157, 159, 161, 191 of the first folder run, 2026-12-01).
+    Example: repair_spine_strip(page, "left") -> (repaired, {"whitened": 84, "stretched": 0})."""
+    work = page if spine == "left" else page[:, ::-1]
+    gray = cv2.cvtColor(work, cv2.COLOR_BGR2GRAY)
+    widths = strip_widths(gray)
+    margin = margin_rows(widths)
+    start = art_start(gray, ~margin)
+    out = stretched_over_strip(work, ~margin, start) if start else work.copy()
+    out[margin[:, None] & (np.arange(work.shape[1])[None, :] < widths[:, None])] = 255
+    done = {"whitened": int(widths[margin].max()) if margin.any() else 0, "stretched": start}
+    return (out if spine == "left" else out[:, ::-1]).copy(), done
 
 
 def whiten_margins(page: np.ndarray) -> Tuple[np.ndarray, List[str]]:
