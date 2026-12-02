@@ -110,6 +110,12 @@ edit them.
   (`--no-fit` skips it), `fit_text_boxes.mjs` applies it to finished PSDs.
   `add_text_stroke.mjs` adds the outside Layer Style stroke (white text → black, black → white; 3 px, 6 px for font size ≥ 60) to finished PSDs.
 
+- The printed footer of a page (page number, running title) is never erased
+  (Diego, 2026-12-02): `manga-translator-ptbr/scripts/footer_blocks.py`
+  takes it out of the detected blocks in both detectors (`FOOTER=erase`
+  turns that off), and `finish-pages/scripts/page_footer.py` copies it back
+  from `Original` on PSDs built before the rule. A `manga-translator-ptbr`
+  run ends with the `finish-pages` pass, not with the translated PSDs.
 - `finish-pages` (2026-12-01, recorded from Diego finishing 120/121 by hand):
   `finish_pages.py` never edits its input and writes `<folder> finished/`;
   `psd_finish.mjs` is its only PSD reader/writer (dump -> Python decides ->

@@ -29,6 +29,9 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import footer_blocks  # noqa: E402
+
 MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models", "comictextdetector.pt.onnx")  # <skill>/models
 SIZE = 1024
 BLK_CONF = 0.4
@@ -276,6 +279,9 @@ def detect_page(sess, path, out_dir, tile, min_tile, fullpage, apply_exif=False,
     # manual overrides so a hand-written "replace"/"add" list keeps its own
     # order (translations are matched to blocks by index)
     blocks.sort(key=lambda b: (b[1] // max(1, h // 40), b[0]))
+    # the printed footer (page number) is not text to erase: footer_blocks.py. Before the
+    # manual overrides, so a reviewer can still "add" it back as a box
+    blocks, footer = footer_blocks.split_footer(blocks, cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
     manual = os.path.join(out_dir, f"{stem}_manual.json")
     if os.path.exists(manual):
         # reviewer overrides: {"add": [[x,y,w,h],...], "drop": [[x,y,w,h],...]}
@@ -304,7 +310,7 @@ def detect_page(sess, path, out_dir, tile, min_tile, fullpage, apply_exif=False,
                     0.5, (0, 0, 255), 2)
     cv2.imwrite(os.path.join(out_dir, f"{stem}_overlay.jpg"), ov, [cv2.IMWRITE_JPEG_QUALITY, 85])
     out = {"source": os.path.abspath(path), "source_for_psd": source_for_psd,
-           "size": [w, h], "text_blocks": blocks}
+           "size": [w, h], "text_blocks": blocks, "footer_blocks": footer}
     with open(os.path.join(out_dir, f"{stem}_detect.json"), "w") as fh:
         json.dump(out, fh, indent=1)
     print(f"{stem}: {len(blocks)} text blocks ({len(all_boxes)} raw, {len(passes)} passes)")

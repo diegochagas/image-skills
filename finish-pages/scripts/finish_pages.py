@@ -3,7 +3,7 @@
 art layer, text filling its balloons.
 
     finish_pages.py <psd | folder> [--only STEM ...] [--from STEM] [--output DIR] [--page-size WxH]
-                    [--no-text-fill] [--no-veil] [--dry-run] [--force]
+                    [--no-text-fill] [--no-veil] [--dry-run] [--force] [--resume] [--budget SECONDS]
 
 Per PSD (a manga-translator-ptbr result, ideally with the "Clean" layer of add_clean_layer.py):
   1. the canvas is cropped to the page (page_crop.py): the neighbouring sheet, the spine lines
@@ -23,6 +23,7 @@ already has a "Finished" layer is skipped (--force finishes it again from its ot
 double page (NNN-MMM or a landscape canvas) is only trimmed on its left and right sides; its
 fold is whatever the Clean layer made of it.
 --dry-run prints each page's crop and repairs and writes only the QC sheets.
+--resume --budget 500 lets a folder be finished over several shell calls (repeat until "ALL DONE").
 
 Example: finish_pages.py ~/Downloads/Portuguese --from 122
 """
@@ -32,6 +33,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -42,12 +44,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import art_repair  # noqa: E402
 import balloons  # noqa: E402
+import page_footer  # noqa: E402
 import page_layers  # noqa: E402
 import review_sheet  # noqa: E402
 from page_crop import Box, crop_box, snap_to_page_size, unsure_sides  # noqa: E402
 
 FINISHED = "Finished"
 SPREAD_NAME = re.compile(r"^\d+-\d+$")     # 124-125: two pages in one file
+EXIT_BUDGET = 3                              # --budget ran out: call again with --resume
 SPREAD_ASPECT = 1.15                         # ... or a canvas this much wider than tall
 
 
@@ -70,6 +74,13 @@ def is_spread(stem: str, meta: Dict) -> bool:
     return bool(SPREAD_NAME.match(stem)) or meta["width"] > SPREAD_ASPECT * meta["height"]
 
 
+def text_rects(texts: List[Dict], crop: Box) -> List[art_repair.Rect]:
+    """The visible text boxes in the cropped page's px. Example: -> [Rect(310, 420, 520, 610)]."""
+    return [art_repair.Rect(int(t["box"]["left"]) - crop.left, int(t["box"]["top"]) - crop.top,
+                            int(t["box"]["right"]) - crop.left, int(t["box"]["bottom"]) - crop.top)
+            for t in texts if not t["hidden"]]
+
+
 def finished_art(page: page_layers.PageLayers, crop: Box, veil: bool, spread: bool = False) -> Tuple[np.ndarray, Dict]:
     """(the repaired art, cropped to the page; what was done to it)."""
     art = page.base if page.qwen is None else art_repair.with_qwen_text_areas(page.base, page.qwen, page.green)
@@ -80,8 +91,13 @@ def finished_art(page: page_layers.PageLayers, crop: Box, veil: bool, spread: bo
     art, margins = art_repair.whiten_margins(art)
     if veil and spine and spine not in margins:
         art, lift = art_repair.remove_spine_veil(art, spine)
+    footer = []
+    if page.original is not None:
+        art, footer = page_footer.restore_footer(art, page.original[crop.top:crop.bottom, crop.left:crop.right],
+                                                 text_rects(page.meta["texts"], crop))
     redrawn = int((page.green[crop.top:crop.bottom, crop.left:crop.right] > 0).sum()) if page.qwen is not None else 0
-    return art, {"margins": margins, "spine": spine, "spine_strip": strip, "veil_lift": round(lift, 1), "qwen_px": redrawn}
+    return art, {"margins": margins, "spine": spine, "spine_strip": strip, "veil_lift": round(lift, 1), "qwen_px": redrawn,
+                 "footer_restored": [list(line) for line in footer]}
 
 
 def cropped_text(text: Dict, crop: Box) -> Dict:
@@ -218,6 +234,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--no-veil", action="store_true", help="do not touch the grey veil next to the spine")
     ap.add_argument("--dry-run", action="store_true", help="write only the QC sheets")
     ap.add_argument("--force", action="store_true", help='finish again a PSD that already has a "Finished" layer')
+    ap.add_argument("--resume", action="store_true", help="skip pages an earlier call already wrote")
+    ap.add_argument("--budget", type=int, metavar="SECONDS",
+                    help=f"start no new page after this long (exit {EXIT_BUDGET}); a page takes about 45 s")
     return ap.parse_args()
 
 
@@ -225,6 +244,32 @@ def output_dir(source: str, override: Optional[str]) -> str:
     """Where the finished PSDs go. Example: ("/x/Portuguese", None) -> "~/Downloads/Portuguese finished"."""
     folder = os.path.basename(source if os.path.isdir(source) else os.path.dirname(source))
     return override or os.path.join(out_root(), f"{folder} finished")
+
+
+def already_done(psd: str, out_dir: str, dry_run: bool) -> bool:
+    """True when an earlier call wrote this page's result (its QC sheet, for a dry run)."""
+    stem = Path(psd).stem
+    done = os.path.join(out_dir, "_review", f"{stem}.jpg") if dry_run else os.path.join(out_dir, f"{stem}.psd")
+    return os.path.exists(done)
+
+
+def run_pages(files: List[str], out_dir: str, a: argparse.Namespace) -> int:
+    """Finishes `files` one by one. 0 = all done, 1 = a page failed, EXIT_BUDGET = --budget ran out
+    before the last page (call again with --resume)."""
+    start, status = time.monotonic(), 0
+    for psd in files:
+        if a.resume and already_done(psd, out_dir, a.dry_run):
+            continue
+        if a.budget and time.monotonic() - start > a.budget:
+            print("BUDGET reached", file=sys.stderr, flush=True)
+            return EXIT_BUDGET
+        try:
+            print(json.dumps(finish(psd, out_dir, a), ensure_ascii=False), flush=True)
+        except Exception as error:  # one bad page must not stop the folder
+            print(f"FAIL {psd}: {error}", file=sys.stderr, flush=True)
+            status = 1
+    print("ALL DONE", file=sys.stderr, flush=True)
+    return status
 
 
 def main() -> int:
@@ -235,14 +280,7 @@ def main() -> int:
         return 2
     out_dir = output_dir(source, a.output)
     os.makedirs(os.path.join(out_dir, "_review"), exist_ok=True)
-    status = 0
-    for psd in selected(source, a.only, a.start):
-        try:
-            print(json.dumps(finish(psd, out_dir, a), ensure_ascii=False), flush=True)
-        except Exception as error:  # one bad page must not stop the folder
-            print(f"FAIL {psd}: {error}", file=sys.stderr, flush=True)
-            status = 1
-    return status
+    return run_pages(selected(source, a.only, a.start), out_dir, a)
 
 
 if __name__ == "__main__":

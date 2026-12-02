@@ -14,12 +14,13 @@ did, and what the script does instead:
 | Toggle Clean / Qwen clean / Green screen, pick one, clone-stamp what Qwen garbled | `art_repair.with_qwen_text_areas`: Clean everywhere, Qwen only inside the Green screen mask; the agent checks those areas |
 | Select the outer margins (not the page number), fill white | `art_repair.whiten_margins` |
 | Warp the layer past the canvas, burn the spine glare (full-bleed pages) | `art_repair.repair_spine_strip` (bleeding art stretched over the fold's strip) + `art_repair.remove_spine_veil` |
+| (nothing: the footer was still on his pages) | `page_footer.restore_footer`: the page number / running title the translator erased is copied back from `Original` |
 | Resize each text box to its balloon and raise the font size | `balloons.py` + `text_fill.mjs` |
 
 ## Run
 
 ```bash
-<repo>/venv/bin/python finish-pages/scripts/finish_pages.py <psd | folder> [--only STEM ...] [--from STEM] [--output DIR] [--page-size WxH] [--no-text-fill] [--no-veil] [--dry-run] [--force]
+<repo>/venv/bin/python finish-pages/scripts/finish_pages.py <psd | folder> [--only STEM ...] [--from STEM] [--output DIR] [--page-size WxH] [--no-text-fill] [--no-veil] [--dry-run] [--force] [--resume] [--budget SECONDS]
 ```
 
 `<repo>` is the image-skills checkout. Needs the shared `venv` (opencv,
@@ -39,8 +40,14 @@ measures the text).
   124-235) were wrong: widths from 1364 to 1898 px for pages that are all
   about 1710 wide.
 - `--dry-run` writes only the QC sheets and prints the report lines.
+- `--resume --budget 500`: a page takes about 45 s, a shell call 10 minutes
+  at most. `--budget` starts no new page after that many seconds (exit 3,
+  `BUDGET reached` on stderr) and `--resume` skips the pages an earlier call
+  wrote (the QC sheet, for a dry run); repeat until `ALL DONE`.
+- This skill is the last step of every `manga-translator-ptbr` run (its
+  SKILL.md, "Last step of every mode").
 - One JSON line per page: `crop`, `size`, `crop_unsure`, `margins` (sides
-  whitened), `spine`, `spine_strip` (`whitened` / `stretched` px), `veil_lift`, `qwen_px`, `texts_refit` (`"21>26"`),
+  whitened), `spine`, `spine_strip` (`whitened` / `stretched` px), `veil_lift`, `qwen_px`, `footer_restored` (the rectangles copied; a double page has two), `texts_refit` (`"21>26"`),
   `texts_kept`, `review`, `output`. A page it cannot do prints `FAIL` on
   stderr and the run goes on.
 - Skipped, with the reason in the line: a PSD that already has a `Finished`
@@ -61,7 +68,7 @@ measures the text).
      page size apart, so one side was measured from the other; without it,
      a left/right side cut at the scan's own rectangle because no guide or
      edge line was found. Look at those pages first;
-   - margins: white on the right sides, page number still there, nothing of
+   - margins: white on the right sides, page number still there (`footer_restored` is empty on a page that has one in the scan = not found), nothing of
      the art (a balloon or figure that leaves its panel) cut off;
    - a full-bleed spine edge is not left grey, and not darkened where there
      was no veil (`veil_lift` > 0 means it was corrected).
@@ -136,6 +143,17 @@ page edges that are now the canvas edges.
   done by hand. A text box left alone inside that stretched band (4 strip
   widths) is up to one strip width off: look at it. Art as flat as the strip
   (a black panel) is not found and the strip stays (`stretched: 0`).
+- **Footer** (`page_footer.py`). manga-translator-ptbr erases the printed
+  line under the art ("Saint SEIYA volume I 122") with every other text, and
+  nobody translates it, so `Clean` has blank paper there. The line is looked
+  for on `Original` (aligned like the base) in the bottom 12 % of the page:
+  letter-sized ink joined into lines word by word (at most 60 px apart), each one horizontal (at most 2.5 % of the height
+  tall, at least 1.5 times wider than tall) with nothing but paper under it
+  down to the border on the finished art - balloon text has a panel under
+  it. When the finished art keeps less than 30 % of that line's ink, the
+  line's pixels are copied from `Original` (paper made pure white). Not
+  copied: a line a visible text layer already covers, and a footer that is
+  still there. A footer printed over bleeding art is not found.
 - **Spine veil**: only on the fold side (opposite the cut margin) and only
   when that side has no margin. The black level of each column next to the
   fold is compared with the columns further in; where it is lifted, levels
@@ -158,7 +176,7 @@ page edges that are now the canvas edges.
 
 Synthetic pages only (no scan or PSD lives in the repo): crop past a spine
 line and a scanner strip, the page-size pair of edges winning over a panel border, a guide on a panel border ignored, margins whitened
-with the page number kept, a double page losing only its border strips, a bleed page left alone, the fold's strip whitened next to a margin and covered by stretched art on a bleed, the veil removed and not
+with the page number kept, a double page losing only its border strips, a bleed page left alone, the fold's strip whitened next to a margin and covered by stretched art on a bleed, an erased footer copied back (and not when it is still there, under a text layer, or has art under it), the veil removed and not
 invented, Qwen pixels only inside the mask, the balloon's room.
 
 ## Not done by the script
