@@ -30,6 +30,9 @@ from etiqueta_layout import MODES, build_layout
 # HP OfficeJet Pro 9730 reports media-left-margin=296 (1/100 mm) for A4.
 DEFAULT_MARGIN_MM = 3.0
 PRINTER_ENV = "ETIQUETA_PRINTER"
+# Labels never need colour ink or quality: black only, IPP print-quality 3 = draft,
+# the lowest the OfficeJet reports (draft, normal, high).
+INK_SAVING_OPTIONS = ("print-color-mode=monochrome", "print-quality=3")
 
 
 def output_path(source: Path, mode: str, explicit: Path | None) -> Path:
@@ -60,10 +63,18 @@ def pick_printer(requested: str | None) -> str:
     return found[0]
 
 
+def lp_command(pdf: Path, printer: str) -> list[str]:
+    """The `lp` call: A4 at 100 % (no fit-to-page), black only, draft quality.
+
+    Example: lp_command(Path("a.pdf"), "HP")[:3] -> ["lp", "-d", "HP"]
+    """
+    options = ("media=A4", "print-scaling=none", "fit-to-page=false", *INK_SAVING_OPTIONS)
+    return ["lp", "-d", printer, *(arg for option in options for arg in ("-o", option)), str(pdf)]
+
+
 def print_pdf(pdf: Path, printer: str) -> str:
-    """Send the PDF at 100 % (no fit-to-page) and return lp's job line."""
-    cmd = ["lp", "-d", printer, "-o", "media=A4", "-o", "print-scaling=none",
-           "-o", "fit-to-page=false", str(pdf)]
+    """Send the PDF with `lp_command` and return lp's job line."""
+    cmd = lp_command(pdf, printer)
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise SystemExit(f"lp failed for {printer!r}: {result.stderr.strip()}")

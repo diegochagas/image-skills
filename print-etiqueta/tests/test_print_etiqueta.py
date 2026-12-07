@@ -10,6 +10,7 @@ import pymupdf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from etiqueta_layout import MM_TO_PT, build_layout, find_stickers  # noqa: E402
+from print_etiqueta import lp_command  # noqa: E402
 
 ETIQUETA = pymupdf.Rect(31.2, 28.3, 286.9, 449.9)
 DACE = pymupdf.Rect(295.4, 28.3, 551.6, 450.4)
@@ -21,6 +22,8 @@ def fake_labels_pdf() -> pymupdf.Document:
     page = doc.new_page(width=841.89, height=595.28)
     for rect, word in ((ETIQUETA, "ETIQUETA"), (DACE, "DACE")):
         page.draw_rect(rect, color=(0, 0, 0), width=0.6)
+        # yellow, like the ML logo on a real label
+        page.draw_circle((rect.x0 + 30, rect.y0 + 200), 10, color=(1, 0.9, 0), fill=(1, 0.9, 0))
         page.draw_rect(pymupdf.Rect(rect.x0 + 5, rect.y0 + 5, rect.x1 - 5, rect.y0 + 120), width=0.3)
         page.insert_text((rect.x0 + 20, rect.y0 + 60), word, fontsize=14)
     doc.new_page(width=595.28, height=841.89).insert_text((50, 80), "PAGE2")
@@ -52,6 +55,12 @@ class BuildLayoutTest(unittest.TestCase):
         self.assertEqual(len(out), 1, "only page 1 is laid out")
         return out[0]
 
+    def test_output_has_no_colour(self) -> None:
+        for mode in ("both", "etiqueta", "dace"):
+            rgb = self.layout(mode).get_pixmap(colorspace=pymupdf.csRGB).samples
+            self.assertEqual(rgb[0::3], rgb[1::3], mode)
+            self.assertEqual(rgb[1::3], rgb[2::3], mode)
+
     def test_etiqueta_only_moves_it_to_the_margin(self) -> None:
         found = words(self.layout("etiqueta"))
         self.assertEqual(set(found), {"ETIQUETA"})
@@ -74,6 +83,14 @@ class BuildLayoutTest(unittest.TestCase):
             drawn |= d["rect"]
         self.assertAlmostEqual(drawn.x0, self.margin_mm * MM_TO_PT + 1, delta=1)
         self.assertAlmostEqual(drawn.y0, page.rect.height - drawn.y1, delta=1)
+
+
+class LpCommandTest(unittest.TestCase):
+    def test_prints_black_only_in_draft_quality(self) -> None:
+        cmd = lp_command(Path("label.pdf"), "HP")
+        self.assertIn("print-color-mode=monochrome", cmd)
+        self.assertIn("print-quality=3", cmd)
+        self.assertEqual(cmd[-1], "label.pdf")
 
 
 if __name__ == "__main__":

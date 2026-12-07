@@ -34,6 +34,9 @@ written); the option is still asked.
 - The PDF goes to `~/Downloads/<pdf name> <mode>.pdf` (`$COMIC_OUTPUT_DIR`
   replaces `~/Downloads`); the source PDF is never modified.
 - Printing uses `lp` at 100 % (`print-scaling=none`, `fit-to-page=false`).
+- Never colour: the output PDF is converted to grayscale and the job is sent
+  black only (`print-color-mode=monochrome`). Always printed in the lowest quality the printer offers (`print-quality=3`, draft). Do
+  not raise the quality unless Diego asks.
   Printer: `--printer`, else `$ETIQUETA_PRINTER`, else the CUPS default,
   else the only printer CUPS sees (the network HP shows up as a temporary
   destination even with no printer added).

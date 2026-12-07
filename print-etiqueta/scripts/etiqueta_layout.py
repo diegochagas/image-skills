@@ -83,4 +83,6 @@ def build_layout(source: pymupdf.Document, mode: str, margin_mm: float) -> pymup
     target = target_rect(mode, clip, page.rect, margin_mm * MM_TO_PT)
     # rotate=90 in show_pdf_page turns the clip counter-clockwise.
     page.show_pdf_page(target, source, 0, clip=clip, rotate=90 if mode == "both" else 0)
+    # Never colour: the file itself is gray, even if the printer ignores the lp option.
+    out.recolor(components=1)
     return out
