@@ -1,12 +1,12 @@
 ---
 name: print-etiqueta
-description: Print the Mercado Livre shipping label PDF (`*_labels.pdf`, etiqueta + DACE side by side on page 1) laid out for Diego's printer - only page 1, both stickers turned 90° and centred against the left limit of the printable area (default), or only the etiqueta, or only the DACE, moved to the left limit. Use when Diego gives a `_labels.pdf` and says "print etiqueta", "imprime a etiqueta", "print dace", "imprime a DACE", "print the label", "rotate the etiqueta", or just hands over the labels PDF to print.
+description: Print the Mercado Livre shipping label PDF (`*_labels.pdf`, etiqueta + DACE side by side on page 1) laid out for Diego's printer - only page 1, both stickers turned 90° and centred against the left limit of the printable area, or only the etiqueta, or only the DACE, moved to the left limit. Always asks Diego which of the three to print before running. Use when Diego gives a `_labels.pdf` and says "print etiqueta", "imprime a etiqueta", "print dace", "imprime a DACE", "print the label", "rotate the etiqueta", or just hands over the labels PDF to print.
 ---
 
 # print-etiqueta - ML labels PDF → laid-out page 1 → printer
 
 ```bash
-<repo>/venv/bin/python print-etiqueta/scripts/print_etiqueta.py <labels.pdf> [both|etiqueta|dace] [--no-print] [--margin-mm 3] [--printer NAME] [--output FILE]
+<repo>/venv/bin/python print-etiqueta/scripts/print_etiqueta.py <labels.pdf> both|etiqueta|dace [--no-print] [--margin-mm 3] [--printer NAME] [--output FILE]
 ```
 
 Page 1 of the PDF holds two bordered stickers side by side: the **etiqueta**
@@ -14,12 +14,20 @@ Page 1 of the PDF holds two bordered stickers side by side: the **etiqueta**
 The stickers are copied as vectors (barcodes and QR codes stay sharp, no
 scaling) onto a new A4 landscape page:
 
-| Diego says | Mode | Result |
+**Always ask Diego which option he wants before running the script**, on
+every request, even when his wording seems to name one ("print etiqueta",
+"só a DACE") and even if he picked one for the previous label. Ask with
+`AskUserQuestion` where the harness has it, else in plain text, and wait for
+the answer.
+
+| Option | Mode | Result |
 | --- | --- | --- |
-| just the PDF, "print this", "rotate the etiqueta" | `both` (default) | both stickers turned 90° counter-clockwise (etiqueta below, DACE above), centred vertically, against the left limit |
-| "print etiqueta", "só a etiqueta" | `etiqueta` | DACE removed, etiqueta moved left to the limit, same height on the page |
-| "print dace", "só a DACE" | `dace` | etiqueta removed, DACE moved left to the limit, same height |
-| "don't print", "just the PDF" | add `--no-print` | only the PDF is written |
+| Both | `both` | both stickers turned 90° counter-clockwise (etiqueta below, DACE above), centred vertically, against the left limit |
+| Only the etiqueta | `etiqueta` | DACE removed, etiqueta moved left to the limit, same height on the page |
+| Only the DACE | `dace` | etiqueta removed, DACE moved left to the limit, same height |
+
+If he says "don't print" / "just the PDF", add `--no-print` (only the PDF is
+written); the option is still asked.
 
 - Left limit = `--margin-mm` (default 3 mm: the HP OfficeJet Pro 9730
   reports a 2.96 mm hardware margin on A4).
@@ -34,8 +42,9 @@ scaling) onto a new A4 landscape page:
 
 ## Agent checklist
 
-1. Run the mode Diego asked for. Printing is what he asked for, so no extra
-   confirmation is needed; with `--no-print` only when he says so.
+1. Ask which option (both / etiqueta / DACE), then run the one he picked.
+   His answer is enough to print: no second confirmation; `--no-print` only
+   when he says so.
 2. Render the output page (`pymupdf` → PNG, ~50 dpi) and look at it: right
    sticker(s), nothing cut, against the left edge.
 3. Report the mode, the PDF path and the `lp` job id.

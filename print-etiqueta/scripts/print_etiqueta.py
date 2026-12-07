@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lay out page 1 of a Mercado Livre `*_labels.pdf` and print it.
 
-Modes (positional, default `both`):
+Modes (positional, required: the agent asks which one, never assumes):
   both      etiqueta + DACE turned 90° counter-clockwise, centred vertically,
             against the left limit of the printable area
   etiqueta  only the shipping label, moved to the left limit
@@ -73,7 +73,7 @@ def print_pdf(pdf: Path, printer: str) -> str:
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("pdf", type=Path, help="Mercado Livre *_labels.pdf")
-    parser.add_argument("mode", nargs="?", default="both", choices=MODES)
+    parser.add_argument("mode", choices=MODES)
     parser.add_argument("--margin-mm", type=float, default=DEFAULT_MARGIN_MM,
                         help=f"left printable limit in mm (default {DEFAULT_MARGIN_MM})")
     parser.add_argument("--output", type=Path, help="exact output PDF path")
